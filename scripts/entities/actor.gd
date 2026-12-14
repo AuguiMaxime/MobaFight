@@ -52,6 +52,7 @@ var model_scale := 1.0
 var _flash_time := 0.0
 var _overlay: StandardMaterial3D
 var knock_velocity := Vector3.ZERO
+var _airborne := false
 var heavy := false        # résiste au recul (boss, golem)
 
 
@@ -235,6 +236,31 @@ func knockback(dir: Vector3, force: float) -> void:
 	if dir.length_squared() < 0.001:
 		return
 	knock_velocity += dir.normalized() * force
+
+
+## Projette la cible en l'air (visuel) et l'étourdit.
+func knockup(height := 1.3, duration := 0.55) -> void:
+	if not alive:
+		return
+	apply_stun(duration)
+	if heavy or model == null:
+		return
+	if _airborne:
+		return
+	_airborne = true
+	var tw := create_tween()
+	tw.tween_property(model, "position:y", height, duration * 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(model, "position:y", 0.0, duration * 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_callback(func(): _airborne = false)
+
+
+## Arc de saut du modèle (le déplacement horizontal est fait par start_dash).
+func jump_arc(height: float, duration: float) -> void:
+	if model == null:
+		return
+	var tw := create_tween()
+	tw.tween_property(model, "position:y", height, duration * 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(model, "position:y", 0.0, duration * 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 
 
 func heal(amount: float) -> void:

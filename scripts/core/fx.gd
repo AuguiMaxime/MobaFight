@@ -422,3 +422,202 @@ static func text(pos: Vector3, txt: String, color: Color) -> void:
 	tw.tween_property(l, "position:y", l.position.y + 1.0, 1.0)
 	tw.parallel().tween_property(l, "modulate:a", 0.0, 0.4).set_delay(0.6)
 	tw.tween_callback(l.queue_free)
+
+
+# ------------------------------------------------------------------ Effets de sorts avancés
+## Rayon lumineux droit (tir chargé, rayon sacré horizontal).
+static func beam(from: Vector3, to: Vector3, color: Color, width := 0.6, duration := 0.35) -> void:
+	var d := to - from
+	var length := d.length()
+	if length < 0.05:
+		return
+	var root := Node3D.new()
+	if not _add(root, from):
+		return
+	root.look_at_from_position(from, to, Vector3.UP if absf(d.normalized().y) < 0.95 else Vector3.RIGHT)
+	for layer in [[width, color, 0.8], [width * 0.35, Color(1, 1, 1).lerp(color, 0.25), 1.0]]:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(layer[0], layer[0] * 0.6, length)
+		mi.mesh = bm
+		var m: StandardMaterial3D = mat(layer[1], true, layer[2], "", true).duplicate()
+		mi.material_override = m
+		mi.position = Vector3(0, 0, -length * 0.5)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
+		var tw := mi.create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(mi, "scale", Vector3(0.05, 0.05, 1), duration).set_ease(Tween.EASE_IN)
+		tw.tween_property(m, "albedo_color:a", 0.0, duration)
+	var t2 := root.create_tween()
+	t2.tween_interval(duration + 0.05)
+	t2.tween_callback(root.queue_free)
+
+
+## Éclair zigzag entre deux points.
+static func lightning(from: Vector3, to: Vector3, color: Color, duration := 0.22, width := 0.12) -> void:
+	var pts: Array = [from]
+	var segs := maxi(4, int(from.distance_to(to) / 0.9))
+	var d := to - from
+	var side := d.cross(Vector3.UP).normalized()
+	for i in range(1, segs):
+		var t := float(i) / segs
+		var jitter := side * randf_range(-0.45, 0.45) + Vector3(0, randf_range(-0.3, 0.3), 0)
+		pts.append(from + d * t + jitter)
+	pts.append(to)
+	for i in pts.size() - 1:
+		beam(pts[i], pts[i + 1], color, width * 2.2, duration)
+	flash(to, color, 1.4, 0.15)
+
+
+## Colonne de lumière ou de feu qui jaillit du sol.
+static func pillar(pos: Vector3, color: Color, radius := 0.8, height := 9.0, duration := 0.5) -> void:
+	var root := Node3D.new()
+	if not _add(root, Vector3(pos.x, 0, pos.z)):
+		return
+	for layer in [[radius, color, 0.55], [radius * 0.4, Color(1, 1, 0.95), 0.9]]:
+		var mi := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = layer[0] * 0.7
+		cm.bottom_radius = layer[0]
+		cm.height = height
+		cm.radial_segments = 12
+		cm.cap_top = false
+		cm.cap_bottom = false
+		mi.mesh = cm
+		var m: StandardMaterial3D = mat(layer[1], true, layer[2], "", true).duplicate()
+		mi.material_override = m
+		mi.position.y = height * 0.5
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
+		mi.scale = Vector3(0.2, 1, 0.2)
+		var tw := mi.create_tween()
+		tw.tween_property(mi, "scale", Vector3(1, 1, 1), 0.08)
+		tw.tween_property(mi, "scale", Vector3(0.05, 1, 0.05), duration).set_ease(Tween.EASE_IN)
+		var tw2 := mi.create_tween()
+		tw2.tween_interval(0.08 + duration * 0.4)
+		tw2.tween_property(m, "albedo_color:a", 0.0, duration * 0.6)
+	shockwave(pos, radius * 2.5, color, 0.35)
+	particles(Vector3(pos.x, 0.3, pos.z), {"amount": 16, "life": 0.6, "speed": 7.0, "speed_min": 3.0, "tex": "spark",
+		"color": color, "size": 0.25, "dir": Vector3.UP, "spread": 25.0, "gravity": Vector3(0, -4, 0), "radius": radius * 0.6})
+	light_flash(pos, color, 5.0, 7.0, duration)
+	var t := root.create_tween()
+	t.tween_interval(duration + 0.2)
+	t.tween_callback(root.queue_free)
+
+
+## Pics (roche, glace, os) qui surgissent du sol puis se retirent.
+static func spikes(pos: Vector3, color: Color, count := 5, radius := 1.2, height := 1.6, hold := 0.5, glow := false) -> void:
+	var root := Node3D.new()
+	if not _add(root, Vector3(pos.x, 0, pos.z)):
+		return
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.roughness = 0.6
+	if glow:
+		m.emission_enabled = true
+		m.emission = color
+		m.emission_energy_multiplier = 0.8
+	for i in count:
+		var mi := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.0
+		cm.bottom_radius = randf_range(0.18, 0.32) * (height / 1.6)
+		var h := height * randf_range(0.6, 1.15)
+		cm.height = h
+		cm.radial_segments = 5
+		cm.rings = 1
+		mi.mesh = cm
+		mi.material_override = m
+		var a := randf() * TAU
+		var r := radius * sqrt(randf())
+		mi.position = Vector3(cos(a) * r, -h * 0.5, sin(a) * r)
+		mi.rotation = Vector3(randf_range(-0.35, 0.35), randf() * TAU, randf_range(-0.35, 0.35))
+		root.add_child(mi)
+		var tw := mi.create_tween()
+		tw.tween_property(mi, "position:y", h * 0.42, 0.09).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_interval(hold)
+		tw.tween_property(mi, "position:y", -h * 0.6, 0.3).set_ease(Tween.EASE_IN)
+	smoke(Vector3(pos.x, 0.3, pos.z), 3, radius * 0.7, Color(0.3, 0.26, 0.22))
+	var t := root.create_tween()
+	t.tween_interval(hold + 0.5)
+	t.tween_callback(root.queue_free)
+
+
+## Fissure lumineuse au sol (impact lourd).
+static func ground_crack(pos: Vector3, radius: float, color: Color, duration := 1.2) -> void:
+	var mi := MeshInstance3D.new()
+	var im := ImmediateMesh.new()
+	mi.mesh = im
+	var m: StandardMaterial3D = mat(color, true, 1.0, "", true).duplicate()
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES, m)
+	var branches := 7
+	for b in branches:
+		var a := TAU * b / branches + randf_range(-0.3, 0.3)
+		var p := Vector3.ZERO
+		var w := 0.16
+		var steps := 4
+		for s in steps:
+			var a2 := a + randf_range(-0.5, 0.5)
+			var nxt := p + Vector3(cos(a2), 0, sin(a2)) * radius / steps
+			var side := Vector3(-sin(a2), 0, cos(a2)) * w
+			im.surface_add_vertex(p + side)
+			im.surface_add_vertex(p - side)
+			im.surface_add_vertex(nxt)
+			p = nxt
+			w *= 0.7
+	im.surface_end()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if not _add(mi, Vector3(pos.x, 0.1, pos.z)):
+		return
+	var tw := mi.create_tween()
+	tw.tween_interval(duration * 0.5)
+	tw.tween_property(m, "albedo_color:a", 0.0, duration * 0.5)
+	tw.tween_callback(mi.queue_free)
+
+
+## Objet qui tombe du ciel sur pos (météore, marteau, golem) puis appelle on_land.
+static func falling(pos: Vector3, node: Node3D, duration: float, on_land: Callable, from_offset := Vector3(4, 16, -4)) -> void:
+	if not _add(node, pos + from_offset):
+		return
+	var tw := node.create_tween()
+	tw.tween_property(node, "position", pos + Vector3(0, 0.4, 0), duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_callback(func():
+		on_land.call()
+		node.queue_free())
+
+
+## Boule de feu volumineuse (noyau + halo + traînée) à faire tomber ou voler.
+static func fire_orb(color: Color, size := 1.0) -> Node3D:
+	var m := Node3D.new()
+	var core := MeshInstance3D.new()
+	core.mesh = quad()
+	core.material_override = mat(Color(1, 0.9, 0.6), true, 1.0, "soft", true, BaseMaterial3D.BILLBOARD_ENABLED)
+	core.scale = Vector3.ONE * 1.4 * size
+	m.add_child(core)
+	var halo := MeshInstance3D.new()
+	halo.mesh = quad()
+	halo.material_override = mat(color, true, 1.0, "flare", true, BaseMaterial3D.BILLBOARD_ENABLED)
+	halo.scale = Vector3.ONE * 3.2 * size
+	m.add_child(halo)
+	fire_emitter(m, color, int(40 * size), 1.3 * size, 2.0, 0.4 * size)
+	var l := OmniLight3D.new()
+	l.light_color = color
+	l.light_energy = 3.0
+	l.omni_range = 8.0 * size
+	m.add_child(l)
+	return m
+
+
+## Tir en cloche d'un objet de a vers b.
+static func lob(node: Node3D, a: Vector3, b: Vector3, height: float, duration: float, on_land: Callable) -> void:
+	if not _add(node, a):
+		return
+	var tw := node.create_tween()
+	tw.tween_method(func(t: float):
+		if is_instance_valid(node):
+			node.position = a.lerp(b, t) + Vector3(0, sin(t * PI) * height, 0)
+			node.rotation.x += 0.25, 0.0, 1.0, duration)
+	tw.tween_callback(func():
+		on_land.call()
+		node.queue_free())

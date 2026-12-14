@@ -14,6 +14,7 @@ var pierce := false
 var color := Color(1, 0.6, 0.2)
 var size := 0.22
 var hit_radius := 0.5
+var burn_zone := 0.0
 
 var _travelled := 0.0
 var _hit: Array = []
@@ -30,6 +31,7 @@ static func spawn(p_source: Actor, origin: Vector3, dir: Vector3, p_mult: float,
 	p.mult = p_mult
 	p.explode_radius = float(def.get("explode", 0.0))
 	p.pierce = bool(def.get("pierce", false))
+	p.burn_zone = float(def.get("burn_zone", 0.0))
 	p.color = def.get("color", Color(1, 0.6, 0.2))
 	p.size = float(def.get("size", 0.22))
 	p.opts = extra_opts.duplicate()
@@ -121,6 +123,20 @@ func _finish(impact: bool) -> void:
 		Fx.explosion(global_position, explode_radius, color, 0.9)
 		for a in Combat.in_radius(team, global_position, explode_radius):
 			Combat.hit(source if is_instance_valid(source) else null, a, mult, opts)
+		Fx.ground_crack(global_position, explode_radius, color, 1.0)
+		if burn_zone > 0.0:
+			var z := Zone.new()
+			z.team = team
+			z.source = source if is_instance_valid(source) else null
+			z.radius = explode_radius * 0.75
+			z.mult = mult * 0.12
+			z.tick = 0.5
+			z.duration = burn_zone
+			z.color = color
+			z.opts = {"fx_color": color}
+			z.style = "fire"
+			Fx.world.add_child(z)
+			z.global_position = Vector3(global_position.x, 0, global_position.z)
 	elif impact:
 		Fx.sparks(global_position, color, 8, 5.0)
 	# La traînée finit de s'éteindre toute seule.

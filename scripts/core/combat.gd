@@ -56,6 +56,22 @@ static func in_cone(team: int, origin: Vector3, dir: Vector3, length: float, ang
 	return out
 
 
+## Ennemis dans un rectangle partant de origin dans la direction dir.
+static func in_line(team: int, origin: Vector3, dir: Vector3, length: float, width: float) -> Array:
+	var out: Array = []
+	var d := Vector3(dir.x, 0, dir.z).normalized()
+	for a in foes_of(team):
+		var to: Vector3 = a.global_position - origin
+		to.y = 0
+		var along := to.dot(d)
+		if along < -a.body_radius or along > length + a.body_radius:
+			continue
+		var side := (to - d * along).length()
+		if side <= width * 0.5 + a.body_radius:
+			out.append(a)
+	return out
+
+
 static func nearest(team: int, pos: Vector3, max_range: float, need_los := false) -> Actor:
 	var best: Actor = null
 	var best_score := INF
