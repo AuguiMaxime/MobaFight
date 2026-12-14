@@ -1,0 +1,167 @@
+class_name Enemy
+extends Actor
+## Ennemi squelette avec une IA simple : repère, poursuit, attaque.
+
+var kind := ""
+var kdef: Dictionary
+var level := 1
+var xp_value := 10
+var attack_range := 1.8
+var interval := 1.5
+var ranged := false
+var aggro := false
+var dummy := false
+var _attack_cd := 0.0
+var _target: Actor
+var _think := 0.0
+
+
+func setup(p_kind: String, p_level: int, difficulty: int, elite := false) -> void:
+	kind = p_kind
+	kdef = GameData.ENEMIES[p_kind]
+	level = p_level
+	is_elite = elite
+	is_boss = kdef.get("boss", false)
+	var diff: Dictionary = GameData.DIFFICULTIES[clampi(difficulty, 0, GameData.DIFFICULTIES.size() - 1)]
+	var hp_scale := (1.0 + 0.18 * (level - 1)) * float(diff["hp"])
+	var dmg_scale := (1.0 + 0.12 * (level - 1)) * float(diff["dmg"])
+	max_hp = float(kdef["hp"]) * hp_scale * (3.0 if elite else 1.0)
+	hp = max_hp
+	power = float(kdef["dmg"]) * dmg_scale * (1.5 if elite else 1.0)
+	armor = 5.0 + level * 1.5
+	crit = 5.0
+	move_speed = float(kdef["speed"]) * (1.15 if elite else 1.0)
+	attack_range = kdef["range"]
+	interval = kdef["interval"]
+	ranged = kdef.get("ranged", false)
+	xp_value = int(kdef["xp"] * (1.0 + 0.1 * (level - 1)) * (3.0 if elite else 1.0))
+	display_name = ("Élite " if elite else "") + String(kdef["name"])
+
+
+func _ready() -> void:
+	team = Combat.TEAM_ENEMY
+	add_to_group("enemy_team")
+	collision_layer = 4
+	collision_mask = 1 | 2 | 4 | 8
+	var sc: float = kdef.get("scale", 1.0) * (1.25 if is_elite else 1.0)
+	setup_body(0.45 * sc, 1.8 * sc)
+	idle_anim = "Idle"
+	run_anim = "Running_A" if move_speed > 4.0 else "Walking_D_Skeletons"
+	var m := ModelUtil.instance(GameData.SKELETON_DIR + kdef["model"])
+	if m:
+		if kdef.has("tint"):
+			ModelUtil.tint(m, kdef["tint"])
+		if kdef.has("weapon"):
+			ModelUtil.attach(m, ModelUtil.RIGHT_HAND, GameData.SKELETON_DIR + kdef["weapon"])
+		if kdef.has("offhand"):
+			ModelUtil.attach(m, ModelUtil.LEFT_HAND, GameData.SKELETON_DIR + kdef["offhand"])
+	set_model(m, sc)
+	if is_elite:
+		var aura := Fx.disc(0.9 * sc, Color(1.0, 0.5, 0.1), 0.35)
+		aura.position = Vector3(0, 0.05, 0)
+		add_child(aura)
+	if not is_boss:
+		add_hp_bar(1.0 * sc, 2.3 * sc, Color(1.0, 0.6, 0.1) if is_elite else Color(0.9, 0.15, 0.15))
+	if dummy:
+		targetable = true
+		run_anim = idle_anim
+
+
+func _physics_process(delta: float) -> void:
+	tick_status(delta)
+	if not alive:
+		apply_movement(Vector3.ZERO, delta)
+		return
+	if dummy:
+		if hp < max_hp * 0.2:
+			heal(max_hp)
+		apply_movement(Vector3.ZERO, delta)
+		update_locomotion_anim(false)
+		return
+	_attack_cd = maxf(0.0, _attack_cd - delta)
+	_think -= delta
+	if _think <= 0.0:
+		_think = 0.25
+		_acquire_target()
+	var desired := Vector3.ZERO
+	if _target and is_instance_valid(_target) and _target.alive and can_act():
+		desired = ai_move(delta)
+	apply_movement(desired if can_move() else Vector3.ZERO, delta)
+	update_locomotion_anim(Vector2(velocity.x, velocity.z).length() > 0.4)
+
+
+func _acquire_target() -> void:
+	var rng := 22.0 if aggro else 11.0
+	var t := Combat.nearest(team, global_position, rng, not aggro)
+	if t == null and aggro:
+		t = Combat.nearest(team, global_position, rng, false)
+	if t and not aggro:
+		aggro = true
+		# Alerte les alliés proches.
+		for e in Combat.allies_of(team):
+			if e is Enemy and Combat.flat_dist(e.global_position, global_position) < 9.0:
+				e.aggro = true
+	_target = t
+
+
+## Renvoie la vitesse désirée ; déclenche les attaques.
+func ai_move(_delta: float) -> Vector3:
+	var to := _target.global_position - global_position
+	to.y = 0
+	var d := to.length() - _target.body_radius
+	if action_lock <= 0.0:
+		face_dir(to)
+	if action_lock > 0.0:
+		return Vector3.ZERO
+	if ranged:
+		if d > attack_range * 0.85 or not Combat.has_los(global_position, _target.global_position):
+			return to.normalized() * move_speed * speed_mult()
+		if d < 3.5:
+			return -to.normalized() * move_speed * 0.6 * speed_mult()
+		if _attack_cd <= 0.0:
+			_start_attack()
+		return Vector3.ZERO
+	if d > attack_range * 0.85:
+		return to.normalized() * move_speed * speed_mult()
+	if _attack_cd <= 0.0:
+		_start_attack()
+	return Vector3.ZERO
+
+
+func _start_attack() -> void:
+	_attack_cd = interval * randf_range(0.9, 1.2)
+	var tref: WeakRef = weakref(_target)
+	if ranged:
+		play_anim("Spellcast_Shoot", 0.1, 1.0, 0.7)
+	else:
+		play_anim("1H_Melee_Attack_Chop", 0.1, 1.2, 0.7)
+	var t := get_tree().create_timer(0.45, false)
+	t.timeout.connect(func():
+		var target: Actor = tref.get_ref()
+		if not alive or not can_act() or target == null or not target.alive:
+			return
+		if ranged:
+			var to := target.global_position - global_position
+			Projectile.spawn(self, global_position, to, 1.0, {"speed": 13.0, "range": attack_range + 4.0,
+				"color": kdef.get("color", Color(0.4, 1.0, 0.6)), "size": 0.25})
+		elif Combat.flat_dist(target.global_position, global_position) <= attack_range + target.body_radius + 0.6:
+			Combat.hit(self, target, 1.0))
+
+
+func on_damaged(_amount: float, source: Actor) -> void:
+	if not aggro:
+		aggro = true
+		if source:
+			_target = source
+	if not is_boss and action_lock <= 0.0 and randf() < 0.25 and anim:
+		play_anim("Hit_A", 0.05, 1.5, 0.25)
+
+
+func die(killer: Actor) -> void:
+	if not alive:
+		return
+	super.die(killer)
+	var tw := create_tween()
+	tw.tween_interval(2.5)
+	tw.tween_property(self, "position:y", position.y - 1.5, 1.0)
+	tw.tween_callback(queue_free)

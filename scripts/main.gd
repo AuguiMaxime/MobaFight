@@ -1,0 +1,137 @@
+extends Node
+## Point d'entrée : enchaîne choix de classe, ville et donjons.
+
+var current_world: Node3D
+var cam: CameraRig
+var hud: Hud
+var player: Player
+var class_select: ClassSelect
+var sun: DirectionalLight3D
+var env: Environment
+var _dungeon_difficulty := 0
+
+
+func _ready() -> void:
+	_setup_environment()
+	cam = CameraRig.new()
+	add_child(cam)
+	hud = Hud.new()
+	add_child(hud)
+	hud.go_town.connect(go_town)
+	hud.go_dungeon.connect(go_dungeon)
+	hud.new_character.connect(_on_new_character)
+	Events.player_died.connect(_on_player_died)
+	Events.dungeon_exit_reached.connect(_on_dungeon_exit)
+	if GameState.has_character():
+		go_town()
+	else:
+		_show_class_select()
+
+
+func _setup_environment() -> void:
+	var we := WorldEnvironment.new()
+	env = Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.04, 0.035, 0.05)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.75, 0.7, 0.8)
+	env.ambient_light_energy = 0.6
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	we.environment = env
+	add_child(we)
+	sun = DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-55, -35, 0)
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 35.0
+	add_child(sun)
+
+
+func _show_class_select() -> void:
+	hud.visible = false
+	class_select = ClassSelect.new()
+	add_child(class_select)
+	class_select.chosen.connect(func(cid: String):
+		GameState.new_character(cid)
+		class_select.queue_free()
+		class_select = null
+		hud.visible = true
+		go_town())
+
+
+func go_town() -> void:
+	_load_world.call_deferred("town", 0)
+
+
+func go_dungeon(difficulty: int) -> void:
+	_load_world.call_deferred("dungeon", difficulty)
+
+
+func _load_world(kind: String, difficulty: int) -> void:
+	hud.close_panel()
+	get_tree().paused = false
+	if current_world:
+		current_world.free()
+	player = null
+	hud.reset_boss()
+	var start := Vector3.ZERO
+	if kind == "town":
+		var t := Town.new()
+		current_world = t
+		add_child(t)
+		t.station_entered.connect(hud.open_station)
+		start = t.player_start
+		if GameState.potions < 3:
+			GameState.potions = 3
+		sun.light_energy = 0.75
+		env.ambient_light_energy = 0.35
+	else:
+		_dungeon_difficulty = difficulty
+		var d := Dungeon.new(randi(), difficulty)
+		current_world = d
+		add_child(d)
+		start = d.player_start
+		sun.light_energy = 0.3
+		env.ambient_light_energy = 0.35
+		Events.notify("%s - Crypte du Roi squelette" % GameData.DIFFICULTIES[difficulty]["name"], GameData.DIFFICULTIES[difficulty]["color"])
+	Fx.world = current_world
+	player = Player.new()
+	player.in_town = kind == "town"
+	player.position = start
+	current_world.add_child(player)
+	var pl := OmniLight3D.new()
+	pl.light_color = Color(1.0, 0.85, 0.7)
+	pl.light_energy = 1.2
+	pl.omni_range = 9.0
+	pl.position = Vector3(0, 3.5, 0)
+	player.add_child(pl)
+	pl.visible = kind != "town"
+	cam.target = player
+	cam.snap()
+	hud.set_player(player, kind == "town")
+	GameState.save_game()
+
+
+func _on_player_died() -> void:
+	var t := get_tree().create_timer(1.5)
+	t.timeout.connect(hud.show_death)
+
+
+func _on_dungeon_exit() -> void:
+	GameState.dungeons_cleared += 1
+	var bonus := 30 + GameState.level * 10 * (1 + _dungeon_difficulty)
+	GameState.add_gold(bonus)
+	GameState.add_xp(50 * (1 + _dungeon_difficulty) * GameState.level)
+	if _dungeon_difficulty == GameState.max_difficulty and GameState.max_difficulty < GameData.DIFFICULTIES.size() - 1:
+		GameState.max_difficulty += 1
+		Events.notify("Difficulté %s débloquée !" % GameData.DIFFICULTIES[GameState.max_difficulty]["name"], Color(1, 0.6, 0.2))
+	Events.notify("Donjon terminé ! +%d or" % bonus, Color(1, 0.85, 0.3))
+	go_town()
+
+
+func _on_new_character() -> void:
+	if current_world:
+		current_world.queue_free()
+		current_world = null
+	player = null
+	GameState.delete_character()
+	_show_class_select()

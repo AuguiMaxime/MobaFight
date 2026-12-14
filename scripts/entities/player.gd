@@ -1,0 +1,401 @@
+class_name Player
+extends Actor
+## Héros contrôlé par le joueur (joystick virtuel + boutons, ou clavier).
+
+signal cooldowns_changed
+
+const BASE_SPEED := 5.5
+const DASH_CD := 4.0
+const DASH_DIST := 5.0
+const POTION_CD := 1.0
+
+var class_id := ""
+var cdef: Dictionary
+var wdef: Dictionary
+var stats: Dictionary
+var slots: Array = []           # [attaque, sort1, sort2, sort3, ultime]
+var cooldowns := {}             # skill id -> temps restant
+var cd_totals := {}             # skill id -> durée de recharge totale
+var dash_cd := 0.0
+var potion_cd := 0.0
+
+# Entrées (remplies par le HUD tactile ou le clavier)
+var input_move := Vector2.ZERO
+var attack_held := false
+var _queued: Array = []         # [{slot, aim}] demandes de sorts
+var _attack_timer := 0.0
+var _pending_skill := ""        # pour l'animation en cours
+
+var aim_indicator: Node3D
+var _aim_line: MeshInstance3D
+var _aim_circle: MeshInstance3D
+var _aim_range: MeshInstance3D
+
+var pet_respawn := 0.0
+var in_town := false
+
+
+func _ready() -> void:
+	team = Combat.TEAM_PLAYER
+	add_to_group("player_team")
+	add_to_group("player")
+	collision_layer = 2
+	collision_mask = 1 | 4
+	setup_body(0.45, 1.8)
+	class_id = GameState.class_id
+	cdef = GameData.class_def(class_id)
+	wdef = GameData.weapon_def(class_id)
+	display_name = cdef["name"]
+	var m := ModelUtil.instance(GameData.HERO_DIR + cdef["model"])
+	if m:
+		ModelUtil.show_only_weapons(m, wdef["nodes"])
+		ModelUtil.tint(m, cdef["tint"])
+	idle_anim = wdef.get("idle", "Idle")
+	set_model(m, 1.0)
+	slots = [wdef["attack"]] + wdef["skills"] + [cdef["ultimate"]]
+	refresh_stats(true)
+	_build_aim_indicator()
+	Events.player_stats_changed.connect(func(): refresh_stats(false))
+	if cdef["passive"] == "companion":
+		call_deferred("_spawn_pet")
+
+
+func refresh_stats(full_heal: bool) -> void:
+	stats = GameState.compute_stats()
+	var hp_ratio := 1.0 if full_heal or max_hp <= 0.0 else hp / max_hp
+	var mana_ratio := 1.0 if full_heal or max_mana <= 0.0 else mana / max_mana
+	max_hp = stats["hp"]
+	max_mana = stats["mana"]
+	hp = max_hp * hp_ratio
+	mana = max_mana * mana_ratio
+	mana_regen = stats["mana_regen"]
+	power = stats["power"]
+	armor = stats["armor"]
+	crit = stats["crit"]
+	move_speed = BASE_SPEED * (1.0 + stats["speed"] / 100.0)
+	health_changed.emit(hp, max_hp)
+
+
+# ------------------------------------------------------------------ Stats & passifs
+func get_power() -> float:
+	var p := super.get_power()
+	if cdef.get("passive", "") == "berserk":
+		p *= 1.0 + 0.5 * (1.0 - clampf(hp / max_hp, 0.0, 1.0))
+	return p
+
+
+func crit_chance(target: Actor) -> float:
+	var c := crit
+	if cdef.get("passive", "") == "sniper" and target and Combat.flat_dist(global_position, target.global_position) > 7.0:
+		c += 20.0
+	return c
+
+
+func on_damage_dealt(_target: Actor, _amount: float, opts: Dictionary) -> void:
+	match cdef.get("passive", ""):
+		"holy_strikes":
+			heal(max_hp * 0.01)
+		"ignite":
+			if not opts.has("burn") and randf() < 0.25 and is_instance_valid(_target) and _target.alive:
+				_target.add_dot(_amount * 0.4, 3.0)
+
+
+func on_damaged(_amount: float, _source: Actor) -> void:
+	if anim and action_lock <= 0.0 and randf() < 0.3:
+		play_anim("Hit_A", 0.05, 1.5, 0.2)
+
+
+func pet_mult() -> float:
+	return 1.0 + float(stats.get("pet_pct", 0.0)) / 100.0
+
+
+func summon_duration_mult() -> float:
+	return 1.5 if cdef.get("passive", "") == "dark_pact" else 1.0
+
+
+func _spawn_pet() -> void:
+	if not alive:
+		return
+	var s := Summon.create(self, "wolf", -1.0, global_position + Vector3(1.5, 0, 0), 1.0)
+	if s:
+		s.add_to_group("player_pets")
+
+
+# ------------------------------------------------------------------ Boucle
+func _physics_process(delta: float) -> void:
+	tick_status(delta)
+	if not alive:
+		apply_movement(Vector3.ZERO, delta)
+		return
+	_tick_cooldowns(delta)
+	_read_keyboard()
+	var move := Vector3(input_move.x, 0, input_move.y)
+	if move.length() > 1.0:
+		move = move.normalized()
+
+	# Attaque de base maintenue : avance vers la cible si besoin.
+	var desired := Vector3.ZERO
+	var attack_def: Dictionary = GameData.skill(slots[0])
+	var interval: float = float(attack_def.get("interval", 1.0)) / (1.0 + stats.get("aspd", 0.0) / 100.0)
+	_attack_timer = maxf(0.0, _attack_timer - delta)
+	var wants_attack := attack_held or Input.is_action_pressed("attack")
+	if wants_attack and move.length() < 0.2 and can_act():
+		var rng: float = attack_def.get("range", 2.5)
+		var target := Combat.nearest(team, global_position, maxf(rng, 7.0) + 2.0, true)
+		if target:
+			var dist := Combat.flat_dist(global_position, target.global_position) - target.body_radius
+			if dist > rng * 0.9:
+				var to := target.global_position - global_position
+				to.y = 0
+				desired = to.normalized() * move_speed * speed_mult()
+				face_dir(to)
+			elif _attack_timer <= 0.0 and action_lock <= 0.0:
+				_attack_timer = interval
+				_cast(slots[0], null, interval)
+		elif _attack_timer <= 0.0 and action_lock <= 0.0:
+			_attack_timer = interval
+			_cast(slots[0], null, interval)
+
+	# Sorts en attente
+	if not _queued.is_empty() and can_act() and action_lock <= 0.05:
+		var q: Dictionary = _queued.pop_front()
+		_try_cast_slot(q["slot"], q["aim"])
+
+	if move.length() > 0.1 and can_move():
+		var whirling := _pending_skill == "whirlwind"
+		var lock_slow := 0.0 if (action_lock > 0.0 and not whirling) else 1.0
+		desired = move * move_speed * speed_mult() * lock_slow
+		if action_lock <= 0.0 or whirling:
+			face_dir(move)
+	if not can_move():
+		desired = Vector3.ZERO
+	apply_movement(desired, delta)
+	update_locomotion_anim(Vector2(velocity.x, velocity.z).length() > 0.5)
+
+	if pet_respawn > 0.0:
+		pet_respawn -= delta
+		if pet_respawn <= 0.0:
+			_spawn_pet()
+
+
+func _read_keyboard() -> void:
+	var k := Input.get_vector("move_left", "move_right", "move_up", "move_down")
+	if k.length() > 0.1:
+		input_move = k
+	elif not get_meta("touch_move", false):
+		input_move = Vector2.ZERO
+	if Input.is_action_just_pressed("skill_1"):
+		request_skill(1, null)
+	if Input.is_action_just_pressed("skill_2"):
+		request_skill(2, null)
+	if Input.is_action_just_pressed("skill_3"):
+		request_skill(3, null)
+	if Input.is_action_just_pressed("ultimate"):
+		request_skill(4, null)
+	if Input.is_action_just_pressed("dash"):
+		request_dash()
+	if Input.is_action_just_pressed("potion"):
+		use_potion()
+
+
+func _tick_cooldowns(delta: float) -> void:
+	for k in cooldowns.keys():
+		cooldowns[k] = maxf(0.0, cooldowns[k] - delta)
+	dash_cd = maxf(0.0, dash_cd - delta)
+	potion_cd = maxf(0.0, potion_cd - delta)
+
+
+# ------------------------------------------------------------------ Sorts
+## slot 1..4 ; aim = null (auto) ou Vector2 (-1..1, haut de l'écran = nord)
+func request_skill(slot: int, aim) -> void:
+	_queued.append({"slot": slot, "aim": aim})
+	if _queued.size() > 2:
+		_queued.pop_front()
+
+
+func skill_ready(slot: int) -> bool:
+	var sid: String = slots[slot]
+	var def: Dictionary = GameData.skill(sid)
+	return cooldowns.get(sid, 0.0) <= 0.0 and mana >= float(def.get("mana", 0.0))
+
+
+func _try_cast_slot(slot: int, aim) -> void:
+	var sid: String = slots[slot]
+	var def: Dictionary = GameData.skill(sid)
+	if cooldowns.get(sid, 0.0) > 0.0:
+		return
+	var cost: float = def.get("mana", 0.0)
+	if mana < cost:
+		Events.notify("Pas assez de mana", Color(0.4, 0.6, 1.0))
+		return
+	if def["type"] == "pet_command" and get_tree().get_nodes_in_group("player_pets").is_empty():
+		Events.notify("Pas de compagnon", Color(1, 0.6, 0.4))
+		return
+	mana -= cost
+	var cd: float = float(def.get("cd", 0.0)) * (1.0 - stats.get("cdr", 0.0) / 100.0)
+	cooldowns[sid] = cd
+	cd_totals[sid] = cd
+	_cast(sid, aim, 0.6)
+	cooldowns_changed.emit()
+
+
+func _cast(sid: String, aim, anim_time: float) -> void:
+	var def: Dictionary = GameData.skill(sid)
+	var dir: Vector3
+	var point: Vector3
+	if aim == null:
+		var auto := Skills.auto_aim(self, def)
+		dir = auto["dir"]
+		point = auto["point"]
+	else:
+		var v: Vector2 = aim
+		dir = Vector3(v.x, 0, v.y)
+		if dir.length() < 0.05:
+			dir = forward()
+		var rng: float = def.get("range", 6.0)
+		point = global_position + dir.normalized() * rng * clampf(v.length(), 0.0, 1.0)
+		dir = dir.normalized()
+	if def.get("aim", "") != "self" and def["type"] != "leap_back":
+		face_dir(dir)
+	elif def["type"] == "leap_back":
+		face_dir(dir)
+	var bonus := 1.0
+	if sid == cdef["ultimate"]:
+		bonus += float(stats.get("ult_dmg", 0.0)) / 100.0
+	if def["type"] == "summon":
+		bonus *= pet_mult()
+	var hit_delay: float = def.get("hit_delay", 0.15)
+	var anim_name: String = def.get("anim", "")
+	var lock := maxf(hit_delay + 0.1, minf(anim_time, 0.7))
+	if def.has("duration") and def["type"] == "self_area":
+		lock = float(def["duration"])
+	var spd := 1.0
+	if anim and anim.has_animation(anim_name):
+		var length := anim.get_animation(anim_name).length
+		spd = clampf(length / maxf(lock, 0.2), 1.0, 3.0)
+	_pending_skill = sid
+	play_anim(anim_name, 0.08, spd, lock)
+	if hit_delay > 0.0:
+		var t := get_tree().create_timer(hit_delay / spd * 1.0, false)
+		t.timeout.connect(func():
+			if alive and can_act():
+				Skills.execute(self, sid, dir, point, bonus)
+				_after_cast(def))
+	else:
+		Skills.execute(self, sid, dir, point, bonus)
+		_after_cast(def)
+
+
+func _after_cast(def: Dictionary) -> void:
+	if def.has("mana_gain"):
+		mana = minf(max_mana, mana + float(def["mana_gain"]))
+	if def.get("type", "") == "self_area" and def.has("duration"):
+		var t := get_tree().create_timer(float(def["duration"]), false)
+		t.timeout.connect(func(): _pending_skill = "")
+	else:
+		_pending_skill = ""
+
+
+func request_dash() -> void:
+	if dash_cd > 0.0 or not can_act():
+		return
+	dash_cd = DASH_CD
+	var dir := Vector3(input_move.x, 0, input_move.y)
+	if dir.length() < 0.2:
+		dir = forward()
+	face_dir(dir)
+	root_time = 0.0
+	start_dash(dir, DASH_DIST, 0.3, true)
+	play_anim("Dodge_Forward", 0.05, 1.4, 0.3)
+	cooldowns_changed.emit()
+
+
+func use_potion() -> void:
+	if potion_cd > 0.0 or not alive:
+		return
+	if GameState.potions <= 0:
+		Events.notify("Plus de potions", Color(1, 0.4, 0.4))
+		return
+	if hp >= max_hp:
+		return
+	GameState.potions -= 1
+	potion_cd = POTION_CD
+	heal(max_hp * GameData.POTION_HEAL)
+	Fx.ring(global_position, 1.5, Color(1, 0.2, 0.3), 0.4)
+	Events.gold_changed.emit()
+
+
+# ------------------------------------------------------------------ Indicateur de visée
+func _build_aim_indicator() -> void:
+	aim_indicator = Node3D.new()
+	aim_indicator.top_level = true
+	add_child(aim_indicator)
+	_aim_line = MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.9, 0.02, 1.0)
+	_aim_line.mesh = bm
+	_aim_line.material_override = Fx.mat(Color(0.4, 0.8, 1.0), true, 0.35)
+	aim_indicator.add_child(_aim_line)
+	_aim_circle = Fx.disc(1.0, Color(0.4, 0.8, 1.0), 0.35)
+	aim_indicator.add_child(_aim_circle)
+	_aim_range = Fx.disc(1.0, Color(1, 1, 1), 0.08)
+	aim_indicator.add_child(_aim_range)
+	aim_indicator.visible = false
+
+
+## Appelé par le HUD pendant qu'on glisse un bouton de sort.
+func show_aim(slot: int, aim: Vector2, cancel: bool) -> void:
+	var def: Dictionary = GameData.skill(slots[slot])
+	if def.get("aim", "") == "self":
+		aim_indicator.visible = true
+		aim_indicator.global_position = Vector3(global_position.x, 0.08, global_position.z)
+		_aim_line.visible = false
+		_aim_range.visible = false
+		_aim_circle.visible = true
+		var r: float = def.get("radius", 2.0)
+		_aim_circle.scale = Vector3(r, 1, r)
+		_color_aim(cancel)
+		return
+	aim_indicator.visible = true
+	var rng: float = def.get("range", 6.0)
+	var dir := Vector3(aim.x, 0, aim.y)
+	if dir.length() < 0.01:
+		dir = forward()
+	var n := dir.normalized()
+	aim_indicator.global_position = Vector3(global_position.x, 0.08, global_position.z)
+	_aim_range.visible = true
+	_aim_range.scale = Vector3(rng, 1, rng)
+	if def.get("aim", "") == "area" or def["type"] == "trap":
+		_aim_line.visible = false
+		_aim_circle.visible = true
+		var r: float = def.get("radius", 2.0)
+		_aim_circle.scale = Vector3(r, 1, r)
+		_aim_circle.position = n * rng * clampf(aim.length(), 0.0, 1.0)
+	else:
+		_aim_circle.visible = false
+		_aim_line.visible = true
+		var length := rng
+		if def["type"] == "leap_back":
+			n = -n
+			length = rng
+		_aim_line.scale = Vector3(1, 1, length)
+		_aim_line.position = n * length * 0.5
+		_aim_line.rotation = Vector3(0, atan2(n.x, n.z), 0)
+	_color_aim(cancel)
+
+
+func _color_aim(cancel: bool) -> void:
+	var c := Color(1, 0.3, 0.3) if cancel else Color(0.4, 0.8, 1.0)
+	_aim_line.material_override = Fx.mat(c, true, 0.35)
+	(_aim_circle.material_override as StandardMaterial3D).albedo_color = Color(c.r, c.g, c.b, 0.35)
+
+
+func hide_aim() -> void:
+	if aim_indicator:
+		aim_indicator.visible = false
+
+
+func die(killer: Actor) -> void:
+	super.die(killer)
+	hide_aim()
+	Events.player_died.emit()

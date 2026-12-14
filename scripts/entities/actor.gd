@@ -1,0 +1,340 @@
+class_name Actor
+extends CharacterBody3D
+## Base commune : joueur, ennemis, invocations.
+
+signal died(actor: Actor)
+signal health_changed(current: float, maximum: float)
+
+const GRAVITY := 20.0
+
+var team := Combat.TEAM_PLAYER
+var display_name := ""
+var alive := true
+var targetable := true
+var is_boss := false
+var is_elite := false
+var body_radius := 0.5
+
+var max_hp := 100.0
+var hp := 100.0
+var max_mana := 0.0
+var mana := 0.0
+var mana_regen := 0.0
+var power := 10.0
+var armor := 0.0
+var crit := 5.0
+var move_speed := 5.0
+
+# États
+var stun_time := 0.0
+var root_time := 0.0
+var slow_time := 0.0
+var slow_amount := 0.0
+var invuln_time := 0.0
+var action_lock := 0.0
+var dots: Array = []    # {dps, time}
+var buffs: Array = []   # {stat, mult, time}
+
+# Dash / déplacement forcé
+var dash_time := 0.0
+var dash_velocity := Vector3.ZERO
+var dash_end_cb: Callable
+
+# Visuel
+var model: Node3D
+var anim: AnimationPlayer
+var current_anim := ""
+var idle_anim := "Idle"
+var run_anim := "Running_A"
+var hp_bar_fg: MeshInstance3D
+var hp_bar_width := 1.2
+var model_scale := 1.0
+var _flash_time := 0.0
+
+
+func _init() -> void:
+	collision_layer = 0
+	collision_mask = 1
+
+
+func setup_body(radius: float, height: float) -> void:
+	body_radius = radius
+	var cs := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = radius
+	cap.height = maxf(height, radius * 2.0)
+	cs.shape = cap
+	cs.position = Vector3(0, height * 0.5, 0)
+	add_child(cs)
+
+
+func set_model(m: Node3D, scale_factor := 1.0) -> void:
+	model = m
+	model_scale = scale_factor
+	if m == null:
+		return
+	m.scale = Vector3.ONE * scale_factor
+	add_child(m)
+	anim = ModelUtil.find_anim_player(m)
+	play_anim(idle_anim)
+
+
+func add_hp_bar(width := 1.2, height_y := 2.4, color := Color(0.9, 0.15, 0.15)) -> void:
+	hp_bar_width = width
+	var bg := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2(width + 0.06, 0.16)
+	bg.mesh = q
+	var mbg := StandardMaterial3D.new()
+	mbg.albedo_color = Color(0, 0, 0, 0.75)
+	mbg.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mbg.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mbg.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mbg.no_depth_test = true
+	mbg.render_priority = 1
+	bg.material_override = mbg
+	bg.position = Vector3(0, height_y, 0)
+	bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(bg)
+	hp_bar_fg = MeshInstance3D.new()
+	var q2 := QuadMesh.new()
+	q2.size = Vector2(width, 0.1)
+	hp_bar_fg.mesh = q2
+	var mfg := StandardMaterial3D.new()
+	mfg.albedo_color = color
+	mfg.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mfg.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mfg.no_depth_test = true
+	mfg.render_priority = 2
+	hp_bar_fg.material_override = mfg
+	hp_bar_fg.position = Vector3(0, height_y, 0.01)
+	hp_bar_fg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(hp_bar_fg)
+	bg.visible = false
+	hp_bar_fg.visible = false
+	hp_bar_fg.set_meta("bg", bg)
+
+
+func _update_hp_bar() -> void:
+	if hp_bar_fg == null:
+		return
+	var r := clampf(hp / max_hp, 0.0, 1.0)
+	var vis := alive and r < 0.999
+	hp_bar_fg.visible = vis
+	(hp_bar_fg.get_meta("bg") as Node3D).visible = vis
+	hp_bar_fg.scale.x = maxf(r, 0.001)
+	hp_bar_fg.position.x = -(1.0 - r) * hp_bar_width * 0.5
+
+
+# ------------------------------------------------------------------ Animation
+func play_anim(anim_name: String, blend := 0.15, speed := 1.0, lock := 0.0) -> void:
+	if lock > 0.0:
+		action_lock = lock
+	if anim == null or not anim.has_animation(anim_name):
+		return
+	if current_anim == anim_name and anim.is_playing() and lock <= 0.0:
+		return
+	current_anim = anim_name
+	anim.play(anim_name, blend, speed)
+
+
+func update_locomotion_anim(moving: bool) -> void:
+	if action_lock > 0.0 or not alive:
+		return
+	if stun_time > 0.0:
+		play_anim("Hit_B" if anim and anim.has_animation("Hit_B") else idle_anim)
+		return
+	play_anim(run_anim if moving else idle_anim)
+
+
+func face_dir(dir: Vector3) -> void:
+	dir.y = 0
+	if dir.length_squared() < 0.0001:
+		return
+	rotation.y = atan2(dir.x, dir.z)
+
+
+func forward() -> Vector3:
+	return Vector3(sin(rotation.y), 0, cos(rotation.y))
+
+
+# ------------------------------------------------------------------ Stats
+func get_power() -> float:
+	var p := power
+	for b in buffs:
+		if b["stat"] == "power":
+			p *= float(b["mult"])
+	return p
+
+
+func crit_chance(_target: Actor) -> float:
+	return crit
+
+
+func speed_mult() -> float:
+	var m := 1.0
+	if slow_time > 0.0:
+		m *= 1.0 - slow_amount
+	for b in buffs:
+		if b["stat"] == "speed":
+			m *= float(b["mult"])
+	return m
+
+
+func can_act() -> bool:
+	return alive and stun_time <= 0.0
+
+
+func can_move() -> bool:
+	return can_act() and root_time <= 0.0
+
+
+# ------------------------------------------------------------------ Dégâts
+func take_damage(amount: float, source: Actor, is_crit := false) -> float:
+	if not alive or invuln_time > 0.0:
+		return 0.0
+	var dmg := amount * 100.0 / (100.0 + maxf(armor, 0.0))
+	hp -= dmg
+	_flash_time = 0.12
+	var col := Color(1, 1, 1) if team == Combat.TEAM_ENEMY else Color(1, 0.3, 0.3)
+	if is_crit:
+		col = Color(1, 0.85, 0.2)
+	Fx.number(global_position, dmg, col, is_crit)
+	health_changed.emit(hp, max_hp)
+	_update_hp_bar()
+	on_damaged(dmg, source)
+	if hp <= 0.0:
+		hp = 0.0
+		die(source)
+	return dmg
+
+
+func heal(amount: float) -> void:
+	if not alive or amount <= 0.0:
+		return
+	hp = minf(max_hp, hp + amount)
+	health_changed.emit(hp, max_hp)
+	_update_hp_bar()
+
+
+func on_damaged(_amount: float, _source: Actor) -> void:
+	pass
+
+
+func on_damage_dealt(_target: Actor, _amount: float, _opts: Dictionary) -> void:
+	pass
+
+
+func apply_stun(t: float) -> void:
+	if is_boss:
+		t *= 0.3
+	stun_time = maxf(stun_time, t)
+
+
+func apply_root(t: float) -> void:
+	if is_boss:
+		t *= 0.3
+	root_time = maxf(root_time, t)
+
+
+func apply_slow(amount: float, t: float) -> void:
+	slow_amount = maxf(slow_amount if slow_time > 0.0 else 0.0, amount)
+	slow_time = maxf(slow_time, t)
+
+
+func add_dot(total: float, duration: float) -> void:
+	dots.append({"dps": total / duration, "time": duration, "acc": 0.0})
+
+
+func add_buff(stat: String, mult: float, duration: float) -> void:
+	buffs.append({"stat": stat, "mult": mult, "time": duration})
+
+
+func die(_killer: Actor) -> void:
+	if not alive:
+		return
+	alive = false
+	velocity = Vector3.ZERO
+	collision_layer = 0
+	collision_mask = 1
+	remove_from_group(Combat.group_of(team))
+	_update_hp_bar()
+	action_lock = 0.0
+	if anim and anim.has_animation("Death_A"):
+		current_anim = ""
+		play_anim("Death_A", 0.1)
+	died.emit(self)
+
+
+# ------------------------------------------------------------------ Mouvement
+func start_dash(dir: Vector3, distance: float, duration: float, invulnerable := false, on_end := Callable()) -> void:
+	dir.y = 0
+	if dir.length_squared() < 0.001:
+		dir = forward()
+	dir = dir.normalized()
+	dash_velocity = dir * (distance / duration)
+	dash_time = duration
+	dash_end_cb = on_end
+	if invulnerable:
+		invuln_time = maxf(invuln_time, duration)
+
+
+## À appeler dans _physics_process des sous-classes.
+func tick_status(delta: float) -> void:
+	stun_time = maxf(0.0, stun_time - delta)
+	root_time = maxf(0.0, root_time - delta)
+	slow_time = maxf(0.0, slow_time - delta)
+	invuln_time = maxf(0.0, invuln_time - delta)
+	action_lock = maxf(0.0, action_lock - delta)
+	if alive and max_mana > 0.0:
+		mana = minf(max_mana, mana + mana_regen * delta)
+	for i in range(dots.size() - 1, -1, -1):
+		var d: Dictionary = dots[i]
+		d["time"] -= delta
+		d["acc"] += d["dps"] * delta
+		if d["acc"] >= 1.0 or d["time"] <= 0.0:
+			if alive and d["acc"] > 0.0:
+				var amt: float = d["acc"]
+				d["acc"] = 0.0
+				hp -= amt
+				health_changed.emit(hp, max_hp)
+				_update_hp_bar()
+				if hp <= 0.0:
+					hp = 0.0
+					die(null)
+		if d["time"] <= 0.0:
+			dots.remove_at(i)
+	for i in range(buffs.size() - 1, -1, -1):
+		buffs[i]["time"] -= delta
+		if buffs[i]["time"] <= 0.0:
+			buffs.remove_at(i)
+	if _flash_time > 0.0:
+		_flash_time -= delta
+		if model:
+			model.scale = Vector3.ONE * model_scale * (1.0 + 0.06 * (_flash_time / 0.12))
+		if _flash_time <= 0.0 and model:
+			model.scale = Vector3.ONE * model_scale
+
+
+## Applique gravité + dash + vitesse désirée, puis move_and_slide.
+func apply_movement(desired: Vector3, delta: float) -> void:
+	if dash_time > 0.0:
+		dash_time -= delta
+		velocity.x = dash_velocity.x
+		velocity.z = dash_velocity.z
+		if dash_time <= 0.0:
+			dash_velocity = Vector3.ZERO
+			if dash_end_cb.is_valid():
+				var cb := dash_end_cb
+				dash_end_cb = Callable()
+				cb.call()
+	else:
+		velocity.x = desired.x
+		velocity.z = desired.z
+	if not is_on_floor():
+		velocity.y -= GRAVITY * delta
+	else:
+		velocity.y = -0.5
+	move_and_slide()
+	if global_position.y < -10.0:
+		global_position.y = 1.0
