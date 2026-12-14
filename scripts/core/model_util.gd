@@ -78,11 +78,18 @@ static func attach(root: Node, bones: Array, path: String) -> Node3D:
 
 static func make_wolf(color: Color) -> Node3D:
 	# Pas de loup dans les packs KayKit : un loup low-poly en blocs.
+	# Loup spectral : matière lumineuse semi-transparente (masque l'aspect « blocs »).
 	var root := Node3D.new()
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	var dark := StandardMaterial3D.new()
-	dark.albedo_color = color.darkened(0.4)
+	mat.albedo_color = Color(color.r, color.g, color.b, 0.75)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = 0.9
+	mat.rim_enabled = true
+	mat.rim = 1.0
+	var dark := mat.duplicate()
+	dark.albedo_color = Color(color.r * 0.7, color.g * 0.7, color.b * 0.8, 0.85)
 	var parts := [
 		[Vector3(0, 0.65, 0), Vector3(0.45, 0.4, 1.0), mat],        # corps
 		[Vector3(0, 0.85, 0.6), Vector3(0.38, 0.35, 0.4), mat],     # tête
@@ -99,6 +106,17 @@ static func make_wolf(color: Color) -> Node3D:
 		mi.material_override = p[2]
 		mi.position = p[0]
 		root.add_child(mi)
+	var eye_mat := StandardMaterial3D.new()
+	eye_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	eye_mat.albedo_color = Color(1.0, 0.9, 0.4)
+	for ex in [-0.1, 0.1]:
+		var eye := MeshInstance3D.new()
+		var em := BoxMesh.new()
+		em.size = Vector3(0.07, 0.05, 0.03)
+		eye.mesh = em
+		eye.material_override = eye_mat
+		eye.position = Vector3(ex, 0.92, 0.81)
+		root.add_child(eye)
 	for x in [-0.15, 0.15]:
 		for z in [-0.35, 0.35]:
 			var leg := MeshInstance3D.new()
@@ -110,3 +128,26 @@ static func make_wolf(color: Color) -> Node3D:
 			leg.name = "Leg"
 			root.add_child(leg)
 	return root
+
+
+static var _shared_tints := {}
+
+
+## Teinte partagée (un seul matériau par fichier + couleur) : idéal pour les dalles répétées.
+static func tint_shared(root: Node, key: String, color: Color) -> void:
+	for node in root.find_children("*", "MeshInstance3D", true, false):
+		var mi: MeshInstance3D = node
+		if mi.mesh == null:
+			continue
+		for i in mi.mesh.get_surface_count():
+			var k := "%s_%d_%s" % [key, i, color.to_html()]
+			var dup: Material = _shared_tints.get(k)
+			if dup == null:
+				var mat := mi.get_active_material(i)
+				if not (mat is StandardMaterial3D):
+					continue
+				var sm: StandardMaterial3D = mat.duplicate()
+				sm.albedo_color = sm.albedo_color * color
+				dup = sm
+				_shared_tints[k] = dup
+			mi.set_surface_override_material(i, dup)

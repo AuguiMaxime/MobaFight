@@ -57,7 +57,9 @@ func _build_geometry() -> void:
 		var tile: Vector2i = t
 		var pos := gen.tile_pos(tile)
 		var use_dirt: bool = gen.floor_tiles[tile] == "corridor" or _rng.randf() < 0.12
-		_place(dirt_scene if use_dirt else floor_scene, pos, 0.0)
+		var ft := _place(dirt_scene if use_dirt else floor_scene, pos, 0.0)
+		if ft:
+			ModelUtil.tint_shared(ft, "dirt" if use_dirt else "tile", Color(0.72, 0.64, 0.62))
 		# Murs sur les bords sans voisin.
 		var sides := [[Vector2i(0, -1), Vector3(0, 0, -2), 0.0, true],
 			[Vector2i(0, 1), Vector3(0, 0, 2), 0.0, false],
@@ -72,16 +74,26 @@ func _build_geometry() -> void:
 				# Murs côté caméra abaissés pour garder la vue dégagée.
 				w.scale = Vector3(1, 0.25, 1)
 			_add_wall_collision(wpos, s[2])
-			if s[0] == Vector2i(0, -1) and gen.floor_tiles[tile] == "room" and _rng.randf() < 0.25:
+			if s[0] == Vector2i(0, -1) and gen.floor_tiles[tile] == "room" and _rng.randf() < 0.3:
 				_place(torch_scene, wpos + Vector3(0, 2.2, 0.5), 0.0)
-	# Lumière par salle.
+				Props.flame(self, wpos + Vector3(0, 3.05, 0.75), 0.55, Color(1.0, 0.55, 0.15), true)
+	# Lumière d'ambiance par salle (faible) + braseros.
 	for r in gen.rooms:
+		var center := gen.room_center(r)
 		var l := OmniLight3D.new()
-		l.light_color = Color(1.0, 0.75, 0.5)
-		l.light_energy = 1.6
-		l.omni_range = 16.0
-		l.position = gen.room_center(r) + Vector3(0, 6, 0)
+		l.light_color = Color(0.85, 0.55, 0.4) if r != gen.boss_room else Color(0.9, 0.3, 0.25)
+		l.light_energy = 0.7
+		l.omni_range = 15.0
+		l.position = center + Vector3(0, 7, 0)
 		add_child(l)
+		if r == gen.boss_room:
+			for p in [Vector3(-4, 0, -4), Vector3(4, 0, -4), Vector3(-4, 0, 4), Vector3(4, 0, 4)]:
+				Props.brazier(self, center + p, 1.15, Color(1.0, 0.35, 0.1))
+		else:
+			var side := 1.0 if _rng.randf() < 0.5 else -1.0
+			Props.brazier(self, center + Vector3(5.0 * side, 0, -5.0), 1.0)
+			if _rng.randf() < 0.6:
+				Props.brazier(self, center + Vector3(-5.0 * side, 0, 5.0), 1.0)
 
 
 func _scene(file: String) -> PackedScene:
@@ -134,6 +146,7 @@ func _populate() -> void:
 			if _rng.randf() < 0.45:
 				var props := ["barrel_large.glb", "crates_stacked.glb", "box_large.glb", "rubble_large.glb"]
 				_add_prop(props[_rng.randi() % props.size()], center + corner, 0.9)
+		Props.debris(self, center, _rng.randi_range(3, 7), 7.5, _rng)
 		if r == gen.start_room:
 			continue
 		if r == gen.boss_room:
@@ -144,6 +157,17 @@ func _populate() -> void:
 			boss.died.connect(_on_enemy_died)
 			for p in [Vector3(-6, 0, -6), Vector3(6, 0, -6), Vector3(-6, 0, 6), Vector3(6, 0, 6)]:
 				_add_prop("pillar.glb", center + p, 0.8)
+			var shrine := Props.model("shrine_candles.gltf")
+			if shrine:
+				shrine.position = center + Vector3(0, 0, -7.5)
+				shrine.scale = Vector3.ONE * 1.4
+				add_child(shrine)
+			for x in [-2.5, 2.5]:
+				var cof := Props.model("coffin_decorated.gltf")
+				if cof:
+					cof.position = center + Vector3(x, 0, -7.0)
+					cof.rotation.y = 0.2 * signf(x)
+					add_child(cof)
 			continue
 		if r == gen.treasure_room:
 			_chest_pos = center
@@ -230,7 +254,18 @@ func _on_boss_defeated() -> void:
 	beam.material_override = Fx.mat(Color(0.3, 0.7, 1.0), true, 0.25)
 	beam.position = Vector3(0, 2.5, 0)
 	portal.add_child(beam)
+	var swirl := Fx.particles(Vector3.ZERO, {"one_shot": false, "attach": true, "amount": 40, "life": 1.4, "speed": 2.2,
+		"speed_min": 0.8, "tex": "spark", "color": Color(0.5, 0.85, 1.0), "size": 0.16, "dir": Vector3.UP, "spread": 10.0,
+		"gravity": Vector3(0, 1.0, 0), "explosive": 0.0, "ring": 1.6, "damping": 0.2})
+	portal.add_child(swirl)
+	var pl := OmniLight3D.new()
+	pl.light_color = Color(0.4, 0.75, 1.0)
+	pl.light_energy = 2.5
+	pl.omni_range = 8.0
+	pl.position = Vector3(0, 2, 0)
+	portal.add_child(pl)
 	var lbl := Label3D.new()
+	lbl.font = UiKit.title_bold
 	lbl.text = "Retour en ville"
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.font_size = 48

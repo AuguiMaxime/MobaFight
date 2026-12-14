@@ -95,6 +95,7 @@ func _run() -> void:
 			if is_instance_valid(l) and l is LootDrop:
 				p.global_position = l.global_position + Vector3(0, 0.5, 0)
 				await _frames(30)
+		print("timescale ", Engine.time_scale, " loot ", d.get_children().filter(func(c): return c is LootDrop).size())
 		print("vivant: ", p.alive, " boss mort: ", not boss.alive if is_instance_valid(boss) else true)
 		print("inventaire: ", GameState.inventory.size(), " or: ", GameState.gold, " niveau: ", GameState.level)
 		if not GameState.inventory.is_empty():

@@ -35,6 +35,11 @@ func ai_move(delta: float) -> Vector3:
 		interval *= 0.8
 		Events.notify("Le Roi squelette entre en rage !", Color(1, 0.3, 0.2))
 		play_anim("Taunt", 0.1, 1.0, 1.2)
+		Fx.explosion(global_position, 3.0, Color(1, 0.25, 0.05), 1.5)
+		var fire := Fx.particles(Vector3.ZERO, {"one_shot": false, "attach": true, "amount": 40, "life": 0.8,
+			"speed": 1.5, "tex": "flame", "color": Color(1.0, 0.3, 0.05), "size": 1.2, "size_min": 0.5,
+			"gravity": Vector3(0, 3, 0), "explosive": 0.0, "ring": 1.4, "spread": 15.0})
+		add_child(fire)
 		return Vector3.ZERO
 	var to := _target.global_position - global_position
 	to.y = 0
@@ -107,9 +112,10 @@ func _delayed_hit(delay: float, center: Vector3, radius: float, mult: float, opt
 	t.timeout.connect(func():
 		if not alive or not can_act():
 			return
-		Fx.ring(Vector3(center.x, 0, center.z), radius, Color(1, 0.4, 0.2), 0.3)
+		Fx.explosion(Vector3(center.x, 0, center.z), radius * 0.6, Color(1, 0.35, 0.1), 0.8 + mult * 0.3)
 		for a in Combat.in_radius(team, center, radius):
-			Combat.hit(self, a, mult, opts))
+			Combat.hit(self, a, mult, opts)
+			a.knockback(a.global_position - center, 8.0))
 
 
 func die(killer: Actor) -> void:

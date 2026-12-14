@@ -57,9 +57,15 @@ func _ready() -> void:
 			ModelUtil.attach(m, ModelUtil.LEFT_HAND, GameData.SKELETON_DIR + kdef["offhand"])
 	set_model(m, sc)
 	if is_elite:
-		var aura := Fx.disc(0.9 * sc, Color(1.0, 0.5, 0.1), 0.35)
-		aura.position = Vector3(0, 0.05, 0)
+		var aura := Fx.disc(0.9 * sc, Color(1.0, 0.45, 0.1), 0.45)
+		aura.position = Vector3(0, 0.06, 0)
 		add_child(aura)
+		var fire := Fx.particles(Vector3.ZERO, {"one_shot": false, "attach": true, "amount": 18, "life": 0.7,
+			"speed": 1.2, "tex": "flame", "color": Color(1.0, 0.45, 0.1), "size": 0.6, "size_min": 0.25,
+			"gravity": Vector3(0, 2.5, 0), "explosive": 0.0, "ring": 0.6 * sc, "spread": 15.0})
+		add_child(fire)
+	if is_boss:
+		heavy = true
 	if not is_boss:
 		add_hp_bar(1.0 * sc, 2.3 * sc, Color(1.0, 0.6, 0.1) if is_elite else Color(0.9, 0.15, 0.15))
 	if dummy:
@@ -144,8 +150,10 @@ func _start_attack() -> void:
 			var to := target.global_position - global_position
 			Projectile.spawn(self, global_position, to, 1.0, {"speed": 13.0, "range": attack_range + 4.0,
 				"color": kdef.get("color", Color(0.4, 1.0, 0.6)), "size": 0.25})
-		elif Combat.flat_dist(target.global_position, global_position) <= attack_range + target.body_radius + 0.6:
-			Combat.hit(self, target, 1.0))
+		else:
+			Fx.slash(global_position, forward(), attack_range, 90.0, Color(0.85, 0.85, 1.0), randf() < 0.5)
+			if Combat.flat_dist(target.global_position, global_position) <= attack_range + target.body_radius + 0.6:
+				Combat.hit(self, target, 1.0, {"fx_color": Color(1, 0.3, 0.2)}))
 
 
 func on_damaged(_amount: float, source: Actor) -> void:
@@ -161,7 +169,17 @@ func die(killer: Actor) -> void:
 	if not alive:
 		return
 	super.die(killer)
+	if dummy:
+		return
+	Fx.flash(global_position + Vector3(0, 1.0, 0), Color(0.6, 1.0, 0.8), 2.5, 0.3, "soft")
+	Fx.embers(global_position + Vector3(0, 0.8, 0), Color(0.4, 1.0, 0.7), 12, 0.5)
+	if is_elite or is_boss:
+		Fx.explosion(global_position, 2.0 if is_elite else 4.0, Color(1.0, 0.5, 0.15), 1.2)
 	var tw := create_tween()
-	tw.tween_interval(2.5)
-	tw.tween_property(self, "position:y", position.y - 1.5, 1.0)
+	tw.tween_interval(0.9)
+	tw.tween_callback(func():
+		Fx.bones_burst(global_position, model_scale)
+		if model:
+			model.visible = false)
+	tw.tween_interval(0.3)
 	tw.tween_callback(queue_free)

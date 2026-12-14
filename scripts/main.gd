@@ -37,6 +37,19 @@ func _setup_environment() -> void:
 	env.ambient_light_color = Color(0.75, 0.7, 0.8)
 	env.ambient_light_energy = 0.6
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_exposure = 1.05
+	env.glow_enabled = true
+	env.glow_intensity = 0.45
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.04
+	env.glow_hdr_threshold = 0.95
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.12, 0.06, 0.04)
+	env.fog_density = 0.012
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.12
+	env.adjustment_contrast = 1.06
 	we.environment = env
 	add_child(we)
 	sun = DirectionalLight3D.new()
@@ -82,16 +95,28 @@ func _load_world(kind: String, difficulty: int) -> void:
 		start = t.player_start
 		if GameState.potions < 3:
 			GameState.potions = 3
-		sun.light_energy = 0.75
-		env.ambient_light_energy = 0.35
+		sun.light_energy = 0.62
+		sun.light_color = Color(1.0, 0.64, 0.4)
+		sun.rotation_degrees = Vector3(-38, -55, 0)
+		env.ambient_light_color = Color(0.5, 0.42, 0.62)
+		env.ambient_light_energy = 0.32
+		env.background_color = Color(0.09, 0.05, 0.06)
+		env.fog_light_color = Color(0.35, 0.18, 0.12)
+		env.fog_density = 0.008
 	else:
 		_dungeon_difficulty = difficulty
 		var d := Dungeon.new(randi(), difficulty)
 		current_world = d
 		add_child(d)
 		start = d.player_start
-		sun.light_energy = 0.3
-		env.ambient_light_energy = 0.35
+		sun.light_energy = 0.12
+		sun.light_color = Color(0.7, 0.6, 0.8)
+		sun.rotation_degrees = Vector3(-55, -35, 0)
+		env.ambient_light_color = Color(0.55, 0.42, 0.45)
+		env.ambient_light_energy = 0.28
+		env.background_color = Color(0.02, 0.012, 0.012)
+		env.fog_light_color = Color(0.08, 0.04, 0.03)
+		env.fog_density = 0.014
 		Events.notify("%s - Crypte du Roi squelette" % GameData.DIFFICULTIES[difficulty]["name"], GameData.DIFFICULTIES[difficulty]["color"])
 	Fx.world = current_world
 	player = Player.new()
@@ -104,10 +129,13 @@ func _load_world(kind: String, difficulty: int) -> void:
 	pl.omni_range = 9.0
 	pl.position = Vector3(0, 3.5, 0)
 	player.add_child(pl)
-	pl.visible = kind != "town"
+	if kind == "town":
+		pl.light_energy = 0.6
 	cam.target = player
 	cam.snap()
 	hud.set_player(player, kind == "town")
+	if current_world is Dungeon:
+		hud.set_dungeon((current_world as Dungeon).gen)
 	GameState.save_game()
 
 

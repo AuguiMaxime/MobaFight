@@ -50,6 +50,8 @@ scripts/skills/           Skills (exécution des sorts), Projectile, Zone
 scripts/world/            Dungeon, DungeonGenerator, Town, LootDrop, CameraRig
 scripts/ui/               Hud (contrôles tactiles + panneaux), ClassSelect
 assets/kaykit/            modèles 3D CC0
+assets/fonts/             polices Cinzel et Alegreya Sans (OFL)
+assets/ui/, assets/vfx/   textures d'interface et d'effets générées par tools/gen_textures.py
 tests/                    tests automatiques
 ```
 
@@ -65,4 +67,8 @@ godot --headless --path . res://tests/touch_test.tscn   # joystick, tap, glisser
 ## Crédits
 
 Modèles 3D : packs **KayKit** par Kay Lousberg ([kaylousberg.com](https://kaylousberg.com)), licence **CC0** :
-Adventurers 1.0, Skeletons 1.0, Dungeon Remastered 1.0. Les fichiers de licence sont dans `assets/kaykit/*/LICENSE.txt`.
+Adventurers 1.0, Skeletons 1.0, Dungeon Remastered 1.0, Halloween Bits 1.0. Les fichiers de licence sont dans `assets/kaykit/*/LICENSE.txt`.
+
+Polices : **Cinzel** (Natanael Gama) et **Alegreya Sans** (Huerta Tipográfica), licence **SIL Open Font License** (fichiers OFL dans `assets/fonts/`).
+
+Textures d'interface (bois, boutons) et d'effets (flammes, étincelles, ondes de choc) : générées en Python par `tools/gen_textures.py` (`pip install numpy pillow`), libres de droits.

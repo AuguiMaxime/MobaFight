@@ -17,6 +17,7 @@ var _body: StaticBody3D
 
 
 func _ready() -> void:
+	UiKit.fonts()
 	var ground := StaticBody3D.new()
 	ground.collision_layer = 1
 	var gcs := CollisionShape3D.new()
@@ -30,57 +31,122 @@ func _ready() -> void:
 	_body.collision_layer = 1
 	add_child(_body)
 
-	var half := SIZE / 2
-	for x in range(-half, half + 1):
-		for z in range(-half, half + 1):
-			var edge := absi(x) == half or absi(z) == half
-			_place("floor_dirt_large.glb" if edge else "floor_tile_large.glb", Vector3(x * 4, 0, z * 4), 0.0)
-			if z == -half:
-				_wall(Vector3(x * 4, 0, z * 4 - 2), 0.0, false)
-			if z == half:
-				_wall(Vector3(x * 4, 0, z * 4 + 2), 0.0, true)
-			if x == -half:
-				_wall(Vector3(x * 4 - 2, 0, z * 4), PI * 0.5, false)
-			if x == half:
-				_wall(Vector3(x * 4 + 2, 0, z * 4), PI * 0.5, false)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2026
+	# Sol : terre battue, place pavée au centre et chemin vers le portail.
+	for x in range(-6, 7):
+		for z in range(-6, 7):
+			var paved := (absi(x) <= 1 and absi(z) <= 1) or (x == 0 and z < 0 and z >= -3)
+			var tile_file := "floor_tile_large.glb" if paved else "floor_dirt_large.glb"
+			var tile := _place(tile_file, Vector3(x * 4, 0, z * 4), 0.0)
+			if tile:
+				ModelUtil.tint_shared(tile, tile_file, Color(0.62, 0.5, 0.45) if not paved else Color(0.75, 0.66, 0.62))
+	for i in 14:
+		var path := Props.model("path_A.gltf" if i % 2 == 0 else "path_B.gltf")
+		if path:
+			path.position = Vector3(rng.randf_range(-1.2, 1.2) + (-9.0 if i < 7 else 9.0), 0.01, -4.0 + (i % 7) * 1.9 - 6.0)
+			path.rotation.y = rng.randf() * TAU
+			add_child(path)
+	# Clôtures (limite jouable) + collisions invisibles.
+	var lim := 15.0
+	for i in range(-3, 4):
+		var t := i * 4.0
+		_deco("fence.gltf", Vector3(t, 0, -lim), 0.0)
+		_deco("fence.gltf", Vector3(-lim, 0, t), PI * 0.5)
+		_deco("fence.gltf", Vector3(lim, 0, t), PI * 0.5)
+		if absi(i) >= 1:
+			var low := _deco("fence.gltf", Vector3(t, 0, lim), 0.0)
+			if low:
+				low.scale = Vector3(1, 0.45, 1)
+	for c in [Vector3(-lim, 0, -lim), Vector3(lim, 0, -lim), Vector3(-lim, 0, lim), Vector3(lim, 0, lim)]:
+		_deco("fence_pillar.gltf", c, 0.0)
+	for side in [[Vector3(0, 2, -lim - 0.6), Vector3(40, 4, 1)], [Vector3(0, 2, lim + 0.6), Vector3(40, 4, 1)],
+			[Vector3(-lim - 0.6, 2, 0), Vector3(1, 4, 40)], [Vector3(lim + 0.6, 2, 0), Vector3(1, 4, 40)]]:
+		var cs := CollisionShape3D.new()
+		var b := BoxShape3D.new()
+		b.size = side[1]
+		cs.shape = b
+		cs.position = side[0]
+		_body.add_child(cs)
+	# Forêt d'automne tout autour.
+	var trees := ["tree_pine_orange_large.gltf", "tree_pine_orange_medium.gltf", "tree_pine_yellow_large.gltf",
+		"tree_pine_orange_medium.gltf", "tree_dead_large.gltf"]
+	for i in 70:
+		var a := rng.randf() * TAU
+		var r := rng.randf_range(18.0, 27.0)
+		var pos := Vector3(cos(a) * r, 0, sin(a) * r)
+		if pos.z > 16.0 and absf(pos.x) < 10.0:
+			continue   # garder la vue dégagée côté caméra
+		var tr := _deco(trees[rng.randi() % trees.size()], pos, rng.randf() * TAU)
+		if tr:
+			tr.scale = Vector3.ONE * rng.randf_range(0.85, 1.3)
+	for i in 6:
+		_deco("gravestone.gltf", Vector3(rng.randf_range(10, 13.5), 0, rng.randf_range(9, 13.5)), rng.randf_range(-0.3, 0.3))
+	_deco("tree_dead_large.gltf", Vector3(12.5, 0, 12.5), 0.6)
+	# Lanternes de la place.
+	for c in [Vector3(-5.5, 0, -5.5), Vector3(5.5, 0, -5.5), Vector3(-5.5, 0, 5.5), Vector3(5.5, 0, 5.5)]:
+		var lp := _deco("post_lantern.gltf", c, (PI if c.z > 0 else 0.0) + (PI * 0.5 if c.x > 0 else -PI * 0.5) * 0.0)
+		if lp:
+			Props.fire_light(lp, Vector3(0, 2.6, 1.1), Color(1.0, 0.65, 0.3), 1.6, 8.0)
+			var gl := Fx.fire_emitter(lp, Color(1.0, 0.75, 0.35), 6, 0.18, 0.3, 0.05)
+			gl.position = Vector3(0, 2.55, 1.1)
+		_solid(c, 0.35)
+	Props.brazier(self, Vector3(0, 0, 2.5), 1.25)
 
 	# Marchand
 	var m: Vector3 = stations["merchant"]["pos"]
 	_place("table_medium.glb", m, 0.0)
 	_prop("barrel_large.glb", m + Vector3(-2.5, 0, -1.5))
 	_prop("barrel_large.glb", m + Vector3(2.5, 0, -1.5))
-	# Forgeron
+	var ml := _deco("lantern_standing.gltf", m + Vector3(1.0, 1.0, 0.2), 0.0)
+	if ml:
+		Props.fire_light(ml, Vector3(0, 0.7, 0), Color(1.0, 0.7, 0.35), 1.2, 6.0)
+	_place("banner_red.glb", m + Vector3(0, 0, -2.2), 0.0)
+	# Forgeron : brasero de forge + colonne
 	var f: Vector3 = stations["forge"]["pos"]
 	_prop("crates_stacked.glb", f + Vector3(2.5, 0, -1.5))
-	_prop("box_large.glb", f + Vector3(-2.5, 0, -1.5))
-	_place("column.glb", f, 0.0)
-	var fire := OmniLight3D.new()
-	fire.light_color = Color(1.0, 0.5, 0.2)
-	fire.light_energy = 2.0
-	fire.omni_range = 6.0
-	fire.position = f + Vector3(0, 1.5, 0)
-	add_child(fire)
+	_prop("box_large.glb", f + Vector3(-2.8, 0, -1.2))
+	Props.brazier(self, f + Vector3(0, 0, -0.5), 1.35, Color(1.0, 0.45, 0.1))
+	_place("banner_red.glb", f + Vector3(0, 0, -2.6), 0.0)
 	# Coffre
 	_place("chest.glb", stations["stash"]["pos"], 0.0)
-	# Portail
+	_prop("crates_stacked.glb", stations["stash"]["pos"] + Vector3(-2.4, 0, -1.0))
+	var sl := _deco("lantern_standing.gltf", stations["stash"]["pos"] + Vector3(1.8, 0, -0.6), 0.0)
+	if sl:
+		Props.fire_light(sl, Vector3(0, 0.7, 0), Color(1.0, 0.7, 0.35), 1.2, 6.0)
+	# Portail : arche de pierre et vortex
 	var p: Vector3 = stations["portal"]["pos"]
-	_prop("pillar.glb", p + Vector3(-3, 0, 0))
-	_prop("pillar.glb", p + Vector3(3, 0, 0))
-	var d := Fx.disc(2.0, Color(0.5, 0.3, 1.0), 0.6)
+	var arch := _deco("arch_gate.gltf", p + Vector3(0, 0, -0.6), 0.0)
+	if arch:
+		arch.scale = Vector3.ONE * 1.15
+	_solid(p + Vector3(-2.3, 0, -0.6), 0.45)
+	_solid(p + Vector3(2.3, 0, -0.6), 0.45)
+	var d := Fx.disc(2.0, Color(0.65, 0.3, 1.0), 0.55)
 	d.position = p + Vector3(0, 0.08, 0)
 	add_child(d)
+	var vortex := Node3D.new()
+	vortex.position = p + Vector3(0, 2.2, -0.6)
+	add_child(vortex)
+	var swirl := Fx.particles(Vector3.ZERO, {"one_shot": false, "attach": true, "amount": 50, "life": 1.2, "speed": 0.6,
+		"speed_min": 0.1, "tex": "soft", "color": Color(0.7, 0.35, 1.0), "size": 0.6, "size_min": 0.2,
+		"gravity": Vector3(0, 0.4, 0), "explosive": 0.0, "box": Vector3(1.4, 1.8, 0.15), "damping": 0.5, "end_scale": 0.2})
+	vortex.add_child(swirl)
+	var sparks := Fx.particles(Vector3.ZERO, {"one_shot": false, "attach": true, "amount": 24, "life": 1.5, "speed": 1.4,
+		"speed_min": 0.4, "tex": "spark", "color": Color(1.0, 0.6, 0.25), "size": 0.12, "size_min": 0.05,
+		"gravity": Vector3(0, 0.6, 0), "explosive": 0.0, "box": Vector3(1.5, 2.0, 0.2), "damping": 0.3})
+	vortex.add_child(sparks)
 	var pl := OmniLight3D.new()
-	pl.light_color = Color(0.6, 0.4, 1.0)
+	pl.light_color = Color(0.65, 0.4, 1.0)
 	pl.light_energy = 2.5
-	pl.omni_range = 7.0
-	pl.position = p + Vector3(0, 2, 0)
+	pl.omni_range = 8.0
+	pl.position = p + Vector3(0, 2, 0.5)
 	add_child(pl)
-	# Bannières
-	for bx in [-6, 6]:
-		_place("banner_red.glb", Vector3(bx, 0, -SIZE * 2 - 1.5), 0.0)
+	for bx in [-4.5, 4.5]:
+		Props.brazier(self, p + Vector3(bx, 0, 0.2), 1.0, Color(0.75, 0.4, 1.0))
 
 	for k in stations:
 		var lbl := Label3D.new()
+		lbl.font = UiKit.title_bold
 		lbl.text = stations[k]["label"]
 		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		lbl.font_size = 56
@@ -104,6 +170,7 @@ func _ready() -> void:
 	dummy.position = Vector3(8, 0.5, 5)
 	add_child(dummy)
 	var dl := Label3D.new()
+	dl.font = UiKit.title_bold
 	dl.text = "Mannequin"
 	dl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	dl.font_size = 40
@@ -123,6 +190,26 @@ func _place(file: String, pos: Vector3, rot: float) -> Node3D:
 	n.rotation.y = rot
 	add_child(n)
 	return n
+
+
+func _deco(file: String, pos: Vector3, rot: float) -> Node3D:
+	var n := Props.model(file)
+	if n == null:
+		return null
+	n.position = pos
+	n.rotation.y = rot
+	add_child(n)
+	return n
+
+
+func _solid(pos: Vector3, radius: float) -> void:
+	var cs := CollisionShape3D.new()
+	var c := CylinderShape3D.new()
+	c.radius = radius
+	c.height = 2.0
+	cs.shape = c
+	cs.position = pos + Vector3(0, 1, 0)
+	_body.add_child(cs)
 
 
 func _prop(file: String, pos: Vector3) -> void:

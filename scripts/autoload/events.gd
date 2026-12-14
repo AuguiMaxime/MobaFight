@@ -11,6 +11,7 @@ signal boss_defeated
 signal player_died
 signal dungeon_exit_reached
 signal gold_changed
+signal screen_flash(color: Color)
 
 
 func _ready() -> void:

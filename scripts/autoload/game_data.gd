@@ -84,9 +84,11 @@ const HERO_WEAPON_NODES := [
 # --------------------------------------------------------------------------
 const WEAPONS := {
 	"greataxe": {"name": "Hache à deux mains", "nodes": ["2H_Axe"], "attack": "axe_swing",
-		"skills": ["charge", "shatter", "war_cry"], "idle": "2H_Melee_Idle"},
+		"skills": ["charge", "shatter", "war_cry"], "idle": "2H_Melee_Idle",
+		"combo": ["2H_Melee_Attack_Slice", "2H_Melee_Attack_Chop", "2H_Melee_Attack_Spin"]},
 	"sword_shield": {"name": "Épée et bouclier", "nodes": ["1H_Sword", "Badge_Shield"], "attack": "sword_slash",
-		"skills": ["shield_bash", "holy_hammer", "healing_aura"], "idle": "Idle"},
+		"skills": ["shield_bash", "holy_hammer", "healing_aura"], "idle": "Idle",
+		"combo": ["1H_Melee_Attack_Slice_Diagonal", "1H_Melee_Attack_Slice_Horizontal", "1H_Melee_Attack_Chop"]},
 	"fire_staff": {"name": "Bâton de feu", "nodes": ["2H_Staff"], "attack": "fire_bolt",
 		"skills": ["fireball", "flame_wall", "frost_nova"], "idle": "Idle"},
 	"heavy_crossbow": {"name": "Arbalète lourde", "nodes": ["2H_Crossbow"], "attack": "bolt_shot",
@@ -142,7 +144,7 @@ const SKILLS := {
 	"fireball": {"name": "Boule de feu", "type": "projectile", "aim": "direction", "range": 14.0, "speed": 18.0,
 		"dmg": 1.8, "explode": 3.0, "cd": 4.0, "mana": 20.0, "color": Color(1.0, 0.4, 0.05), "size": 0.35,
 		"anim": "Spellcast_Shoot", "hit_delay": 0.25, "desc": "Explose à l'impact."},
-	"flame_wall": {"name": "Mur de flammes", "type": "area", "aim": "area", "range": 10.0, "radius": 3.0,
+	"flame_wall": {"name": "Mur de flammes", "type": "area", "style": "fire", "aim": "area", "range": 10.0, "radius": 3.0,
 		"dmg": 0.35, "tick": 0.5, "duration": 4.0, "cd": 10.0, "mana": 35.0, "color": Color(1.0, 0.35, 0.05),
 		"anim": "Spellcast_Long", "desc": "Zone de feu qui brûle pendant 4 s."},
 	"frost_nova": {"name": "Nova de givre", "type": "self_area", "aim": "self", "radius": 5.0, "dmg": 1.0,
@@ -174,21 +176,21 @@ const SKILLS := {
 	"life_drain": {"name": "Drain de vie", "type": "projectile", "aim": "direction", "range": 13.0, "speed": 16.0,
 		"dmg": 1.4, "drain": 0.6, "cd": 5.0, "mana": 20.0, "color": Color(0.3, 1.0, 0.4), "size": 0.25,
 		"anim": "Spellcast_Shoot", "hit_delay": 0.25, "desc": "Blesse et rend 60 % des dégâts en PV."},
-	"corruption": {"name": "Corruption", "type": "area", "aim": "area", "range": 10.0, "radius": 4.0,
+	"corruption": {"name": "Corruption", "type": "area", "style": "shadow", "aim": "area", "range": 10.0, "radius": 4.0,
 		"dmg": 0.4, "tick": 0.5, "duration": 3.0, "slow": 0.35, "slow_time": 1.0, "cd": 10.0, "mana": 30.0,
 		"color": Color(0.5, 0.1, 0.8), "anim": "Spellcast_Long", "desc": "Zone qui ronge et ralentit."},
 
 	# --- Ultimes
-	"whirlwind": {"name": "Tourbillon", "type": "self_area", "aim": "self", "radius": 3.5, "dmg": 0.6, "tick": 0.3,
+	"whirlwind": {"name": "Tourbillon", "type": "self_area", "style": "spin", "aim": "self", "radius": 3.5, "dmg": 0.6, "tick": 0.3,
 		"duration": 3.0, "cd": 40.0, "mana": 50.0, "anim": "2H_Melee_Attack_Spinning", "color": Color(1, 0.5, 0.2),
 		"desc": "Tourne 3 s en frappant tout autour (on peut bouger)."},
-	"consecration": {"name": "Consécration", "type": "area", "aim": "self", "radius": 6.0, "dmg": 0.45, "tick": 0.5,
+	"consecration": {"name": "Consécration", "type": "area", "style": "holy", "aim": "self", "radius": 6.0, "dmg": 0.45, "tick": 0.5,
 		"duration": 6.0, "heal_tick": 0.025, "cd": 45.0, "mana": 50.0, "color": Color(1, 0.9, 0.4),
 		"anim": "Spellcast_Long", "desc": "Sol sacré : blesse les ennemis, soigne les alliés."},
-	"meteor": {"name": "Météore", "type": "area", "aim": "area", "range": 12.0, "radius": 5.0, "dmg": 5.0,
+	"meteor": {"name": "Météore", "type": "area", "style": "meteor", "aim": "area", "range": 12.0, "radius": 5.0, "dmg": 5.0,
 		"delay": 1.0, "stun": 1.0, "cd": 40.0, "mana": 60.0, "color": Color(1, 0.3, 0.0),
 		"anim": "Spellcast_Long", "desc": "Un météore s'écrase après 1 s."},
-	"arrow_rain": {"name": "Pluie de flèches", "type": "area", "aim": "area", "range": 14.0, "radius": 5.0,
+	"arrow_rain": {"name": "Pluie de flèches", "type": "area", "style": "arrows", "aim": "area", "range": 14.0, "radius": 5.0,
 		"dmg": 0.45, "tick": 0.3, "duration": 3.0, "cd": 40.0, "mana": 50.0, "color": Color(0.9, 0.9, 0.6),
 		"anim": "2H_Ranged_Aiming", "desc": "Zone criblée de flèches pendant 3 s."},
 	"pack_frenzy": {"name": "Frénésie de la meute", "type": "summon", "aim": "self", "summon": "wolf", "count": 2,
@@ -203,12 +205,12 @@ const SKILLS := {
 # Invocations
 # --------------------------------------------------------------------------
 const SUMMONS := {
-	"wolf": {"name": "Loup", "model": "", "hp": 0.55, "dmg": 0.55, "speed": 7.5, "range": 1.8, "interval": 1.0,
-		"scale": 1.0, "tint": Color(0.55, 0.55, 0.6)},
+	"wolf": {"name": "Loup spectral", "model": "", "hp": 0.55, "dmg": 0.55, "speed": 7.5, "range": 1.8, "interval": 1.0,
+		"scale": 1.1, "tint": Color(0.45, 0.8, 1.0), "fx": Color(0.4, 0.8, 1.0)},
 	"imp": {"name": "Diablotin", "model": "Skeleton_Minion.glb", "hp": 0.25, "dmg": 0.35, "speed": 6.0,
-		"range": 8.0, "interval": 1.3, "ranged": true, "scale": 0.55, "tint": Color(1.0, 0.35, 0.25)},
+		"range": 8.0, "interval": 1.3, "ranged": true, "scale": 0.55, "tint": Color(1.0, 0.35, 0.25), "fx": Color(1.0, 0.4, 0.1)},
 	"golem": {"name": "Golem infernal", "model": "Skeleton_Warrior.glb", "weapon": "Skeleton_Axe.gltf", "hp": 1.6,
-		"dmg": 1.3, "speed": 5.0, "range": 2.6, "interval": 1.2, "scale": 1.6, "tint": Color(1.0, 0.45, 0.2)},
+		"dmg": 1.3, "speed": 5.0, "range": 2.6, "interval": 1.2, "scale": 1.6, "tint": Color(1.0, 0.45, 0.2), "fx": Color(1.0, 0.35, 0.05)},
 }
 
 # --------------------------------------------------------------------------

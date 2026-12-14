@@ -25,6 +25,8 @@ var attack_held := false
 var _queued: Array = []         # [{slot, aim}] demandes de sorts
 var _attack_timer := 0.0
 var _pending_skill := ""        # pour l'animation en cours
+var _combo := 0
+var _combo_timer := 0.0
 
 var aim_indicator: Node3D
 var _aim_line: MeshInstance3D
@@ -56,6 +58,7 @@ func _ready() -> void:
 	refresh_stats(true)
 	_build_aim_indicator()
 	Events.player_stats_changed.connect(func(): refresh_stats(false))
+	Events.level_up.connect(_on_level_up)
 	if cdef["passive"] == "companion":
 		call_deferred("_spawn_pet")
 
@@ -103,6 +106,18 @@ func on_damage_dealt(_target: Actor, _amount: float, opts: Dictionary) -> void:
 func on_damaged(_amount: float, _source: Actor) -> void:
 	if anim and action_lock <= 0.0 and randf() < 0.3:
 		play_anim("Hit_A", 0.05, 1.5, 0.2)
+
+
+func _on_level_up(_lvl: int) -> void:
+	if not is_inside_tree():
+		return
+	Fx.shockwave(global_position, 5.0, Color(1, 0.8, 0.3), 0.6)
+	Fx.flash(global_position + Vector3(0, 2, 0), Color(1, 0.8, 0.4), 6.0, 0.5)
+	Fx.particles(global_position, {"amount": 50, "life": 1.4, "speed": 7.0, "speed_min": 3.0, "tex": "flare",
+		"color": Color(1, 0.85, 0.4), "size": 0.5, "size_min": 0.2, "gravity": Vector3(0, 1.0, 0), "ring": 1.0,
+		"spread": 5.0, "damping": 1.0})
+	heal(max_hp)
+	mana = max_mana
 
 
 func pet_mult() -> float:
@@ -202,6 +217,7 @@ func _tick_cooldowns(delta: float) -> void:
 	for k in cooldowns.keys():
 		cooldowns[k] = maxf(0.0, cooldowns[k] - delta)
 	dash_cd = maxf(0.0, dash_cd - delta)
+	_combo_timer = maxf(0.0, _combo_timer - delta)
 	potion_cd = maxf(0.0, potion_cd - delta)
 
 
@@ -266,6 +282,35 @@ func _cast(sid: String, aim, anim_time: float) -> void:
 		bonus *= pet_mult()
 	var hit_delay: float = def.get("hit_delay", 0.15)
 	var anim_name: String = def.get("anim", "")
+	var extra := {}
+	var is_attack: bool = sid == slots[0]
+	if is_attack:
+		# Combo en 3 coups : le 3e frappe plus fort et repousse.
+		if _combo_timer <= 0.0:
+			_combo = 0
+		var combo: Array = wdef.get("combo", [])
+		if not combo.is_empty():
+			anim_name = combo[_combo % combo.size()]
+		extra["flip"] = _combo % 2 == 1
+		if _combo % 3 == 2:
+			bonus *= 1.5
+			extra["finisher"] = true
+			extra["knock"] = 8.0
+		_combo += 1
+		_combo_timer = anim_time + 0.6
+		if cdef.get("melee", false):
+			var tgt := Combat.nearest(team, global_position, 3.5)
+			if tgt and Combat.flat_dist(tgt.global_position, global_position) > 1.4:
+				start_dash(dir, 0.9, 0.1)
+	else:
+		if not cdef.get("melee", false) or def["type"] in ["buff", "heal", "summon", "area"]:
+			Fx.magic_circle(global_position, 1.8, def.get("color", Color(1, 0.6, 0.2)), 0.7)
+		if sid == cdef["ultimate"]:
+			Fx.flash(global_position + Vector3(0, 1.5, 0), def.get("color", Color(1, 0.6, 0.2)), 6.0, 0.4)
+			Fx.shake(0.3)
+			if Fx.camera:
+				Fx.camera.punch_zoom(0.85, 0.35)
+			Events.screen_flash.emit(def.get("color", Color(1, 0.6, 0.2)))
 	var lock := maxf(hit_delay + 0.1, minf(anim_time, 0.7))
 	if def.has("duration") and def["type"] == "self_area":
 		lock = float(def["duration"])
@@ -279,10 +324,10 @@ func _cast(sid: String, aim, anim_time: float) -> void:
 		var t := get_tree().create_timer(hit_delay / spd * 1.0, false)
 		t.timeout.connect(func():
 			if alive and can_act():
-				Skills.execute(self, sid, dir, point, bonus)
+				Skills.execute(self, sid, dir, point, bonus, extra)
 				_after_cast(def))
 	else:
-		Skills.execute(self, sid, dir, point, bonus)
+		Skills.execute(self, sid, dir, point, bonus, extra)
 		_after_cast(def)
 
 
@@ -307,6 +352,9 @@ func request_dash() -> void:
 	root_time = 0.0
 	start_dash(dir, DASH_DIST, 0.3, true)
 	play_anim("Dodge_Forward", 0.05, 1.4, 0.3)
+	Fx.smoke(global_position, 4, 0.4, Color(0.55, 0.5, 0.45))
+	Fx.particles(global_position + Vector3(0, 0.6, 0), {"amount": 14, "life": 0.35, "speed": 1.0, "tex": "soft",
+		"color": Color(1, 0.7, 0.4), "size": 0.5, "gravity": Vector3.ZERO, "explosive": 0.3})
 	cooldowns_changed.emit()
 
 
@@ -321,7 +369,9 @@ func use_potion() -> void:
 	GameState.potions -= 1
 	potion_cd = POTION_CD
 	heal(max_hp * GameData.POTION_HEAL)
-	Fx.ring(global_position, 1.5, Color(1, 0.2, 0.3), 0.4)
+	Fx.shockwave(global_position, 2.0, Color(1, 0.25, 0.3), 0.4)
+	Fx.particles(global_position + Vector3(0, 0.4, 0), {"amount": 20, "life": 0.9, "speed": 2.0, "tex": "flare",
+		"color": Color(1, 0.35, 0.4), "size": 0.35, "gravity": Vector3(0, 2.5, 0), "radius": 0.5, "spread": 25.0})
 	Events.gold_changed.emit()
 
 

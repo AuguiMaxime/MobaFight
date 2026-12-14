@@ -50,6 +50,9 @@ var hp_bar_fg: MeshInstance3D
 var hp_bar_width := 1.2
 var model_scale := 1.0
 var _flash_time := 0.0
+var _overlay: StandardMaterial3D
+var knock_velocity := Vector3.ZERO
+var heavy := false        # résiste au recul (boss, golem)
 
 
 func _init() -> void:
@@ -77,6 +80,13 @@ func set_model(m: Node3D, scale_factor := 1.0) -> void:
 	add_child(m)
 	anim = ModelUtil.find_anim_player(m)
 	play_anim(idle_anim)
+	_overlay = StandardMaterial3D.new()
+	_overlay.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_overlay.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_overlay.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_overlay.albedo_color = Color(1, 1, 1, 0)
+	for mi in m.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_overlay = _overlay
 
 
 func add_hp_bar(width := 1.2, height_y := 2.4, color := Color(0.9, 0.15, 0.15)) -> void:
@@ -196,10 +206,11 @@ func take_damage(amount: float, source: Actor, is_crit := false) -> float:
 	var dmg := amount * 100.0 / (100.0 + maxf(armor, 0.0))
 	hp -= dmg
 	_flash_time = 0.12
-	var col := Color(1, 1, 1) if team == Combat.TEAM_ENEMY else Color(1, 0.3, 0.3)
+	var col := Color(1, 0.95, 0.85) if team == Combat.TEAM_ENEMY else Color(1, 0.3, 0.25)
 	if is_crit:
-		col = Color(1, 0.85, 0.2)
+		col = Color(1, 0.62, 0.1)
 	Fx.number(global_position, dmg, col, is_crit)
+	hit_flash(Color(1, 1, 1) if team == Combat.TEAM_ENEMY else Color(1, 0.2, 0.1))
 	health_changed.emit(hp, max_hp)
 	_update_hp_bar()
 	on_damaged(dmg, source)
@@ -207,6 +218,23 @@ func take_damage(amount: float, source: Actor, is_crit := false) -> float:
 		hp = 0.0
 		die(source)
 	return dmg
+
+
+func hit_flash(color: Color, strength := 0.85) -> void:
+	if _overlay == null:
+		return
+	_overlay.albedo_color = Color(color.r, color.g, color.b, strength)
+	var tw := create_tween()
+	tw.tween_property(_overlay, "albedo_color:a", 0.0, 0.14)
+
+
+func knockback(dir: Vector3, force: float) -> void:
+	if not alive or heavy:
+		return
+	dir.y = 0
+	if dir.length_squared() < 0.001:
+		return
+	knock_velocity += dir.normalized() * force
 
 
 func heal(amount: float) -> void:
@@ -329,8 +357,9 @@ func apply_movement(desired: Vector3, delta: float) -> void:
 				dash_end_cb = Callable()
 				cb.call()
 	else:
-		velocity.x = desired.x
-		velocity.z = desired.z
+		velocity.x = desired.x + knock_velocity.x
+		velocity.z = desired.z + knock_velocity.z
+	knock_velocity = knock_velocity.move_toward(Vector3.ZERO, delta * 40.0)
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	else:

@@ -67,7 +67,21 @@ func _ready() -> void:
 				ModelUtil.attach(m, ModelUtil.RIGHT_HAND, GameData.SKELETON_DIR + def["weapon"])
 		set_model(m, sc)
 	add_hp_bar(0.8 * sc, 1.9 * sc, Color(0.3, 0.9, 0.3))
-	Fx.ring(global_position, 1.5 * sc, def.get("tint", Color(1, 1, 1)), 0.4)
+	if def.has("fx"):
+		var c: Color = def["fx"]
+		var aura := Fx.particles(Vector3.ZERO, {"one_shot": false, "attach": true, "amount": 14, "life": 0.7,
+			"speed": 1.0, "tex": "flame" if kind != "wolf" else "soft", "color": c, "size": 0.45 * sc, "size_min": 0.15,
+			"gravity": Vector3(0, 2.0, 0), "explosive": 0.0, "radius": 0.4 * sc, "spread": 20.0})
+		add_child(aura)
+		aura.position = Vector3(0, 0.6 * sc, 0)
+	if kind == "golem":
+		heavy = true
+		var l := OmniLight3D.new()
+		l.light_color = Color(1, 0.45, 0.1)
+		l.light_energy = 1.5
+		l.omni_range = 5.0
+		l.position = Vector3(0, 2, 0)
+		add_child(l)
 
 
 func command_attack(target: Actor, mult: float, opts: Dictionary) -> void:
@@ -145,7 +159,8 @@ func _attack(target: Actor) -> void:
 			var tw := create_tween()
 			tw.tween_property(model, "position:z", 0.4, 0.1)
 			tw.tween_property(model, "position:z", 0.0, 0.15)
-		Combat.hit(self, target, 1.0)
+		Combat.hit(self, target, 1.0, {"fx_color": def.get("fx", Color(1, 0.8, 0.5))})
+		Fx.slash(global_position, forward(), attack_range, 100.0, def.get("fx", Color(1, 0.8, 0.5)), randf() < 0.5, 0.7)
 
 
 func die(killer: Actor) -> void:

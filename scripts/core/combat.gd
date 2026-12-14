@@ -103,6 +103,18 @@ static func hit(source: Actor, target: Actor, mult: float, opts: Dictionary = {}
 	if is_crit:
 		dmg *= 1.6
 	var dealt := target.take_damage(dmg, source if src_ok else null, is_crit)
+	var fx_col: Color = opts.get("fx_color", Color(1.0, 0.7, 0.35))
+	Fx.impact(target.global_position, fx_col, is_crit or mult >= 1.5)
+	if opts.has("knock") and src_ok:
+		target.knockback(target.global_position - source.global_position, float(opts["knock"]))
+	if src_ok and source.team == TEAM_PLAYER and source is Player:
+		if is_crit:
+			Fx.hitstop(0.06)
+			Fx.shake(0.18)
+		elif mult >= 1.5:
+			Fx.shake(0.12)
+	elif target is Player:
+		Fx.shake(0.22 if dealt > target.max_hp * 0.1 else 0.1)
 	if opts.has("stun"):
 		target.apply_stun(float(opts["stun"]))
 	if opts.has("root"):
