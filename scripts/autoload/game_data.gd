@@ -236,6 +236,13 @@ const ENEMIES := {
 	"mage": {"name": "Mage squelette", "model": "Skeleton_Mage.glb", "weapon": "Skeleton_Staff.gltf",
 		"hp": 42.0, "dmg": 10.0, "speed": 3.2, "range": 10.0, "interval": 2.2, "xp": 14, "ranged": true,
 		"color": Color(0.4, 1.0, 0.6), "scale": 1.0},
+	# Boss du monde (apparaissent dans le monde ouvert, réapparaissent toutes les 5 min).
+	"ash_lord": {"name": "Seigneur des Cendres", "model": "Skeleton_Warrior.glb", "weapon": "Skeleton_Axe.gltf",
+		"hp": 700.0, "dmg": 16.0, "speed": 3.6, "range": 3.2, "interval": 2.0, "xp": 160, "scale": 2.0,
+		"tint": Color(1.0, 0.55, 0.3), "boss": true},
+	"ember_warden": {"name": "Gardienne de Braise", "model": "Skeleton_Rogue.glb", "weapon": "Skeleton_Blade.gltf",
+		"hp": 800.0, "dmg": 18.0, "speed": 4.4, "range": 3.0, "interval": 1.7, "xp": 200, "scale": 2.0,
+		"tint": Color(1.0, 0.35, 0.25), "boss": true},
 	"skeleton_king": {"name": "Roi squelette", "model": "Skeleton_Warrior.glb", "weapon": "Skeleton_Axe.gltf",
 		"hp": 950.0, "dmg": 20.0, "speed": 3.8, "range": 3.4, "interval": 2.0, "xp": 220, "scale": 2.2,
 		"tint": Color(1.0, 0.85, 0.6), "boss": true},
@@ -261,13 +268,32 @@ const ZONES := {
 		"links": {"east": "capital", "north": "marches_braise"}, "camps": 7, "chests": 4, "elite_chance": 0.15,
 		"enemies": {"minion": 45.0, "warrior": 25.0, "rogue": 20.0, "mage": 10.0},
 		"ground": [Color(0.34, 0.31, 0.17), Color(0.44, 0.33, 0.17), Color(0.28, 0.23, 0.16)],
-		"tree_tint": Color(0.95, 0.5, 0.14), "dungeon": "Crypte du Roi squelette"},
+		"tree_tint": Color(0.95, 0.5, 0.14), "dungeon": "Crypte du Roi squelette",
+		"outpost": "Avant-poste de la Clairière", "resources": {"wood": 6, "ore": 3, "herb": 4},
+		"world_boss": "ash_lord"},
 	"marches_braise": {"name": "Marches de Braise", "kind": "wild", "level": 6, "max_level": 12, "seed": 2203,
 		"links": {"south": "bois_cendres"}, "camps": 9, "chests": 5, "elite_chance": 0.3,
 		"enemies": {"minion": 25.0, "warrior": 30.0, "rogue": 25.0, "mage": 20.0},
 		"ground": [Color(0.3, 0.22, 0.16), Color(0.38, 0.2, 0.13), Color(0.22, 0.17, 0.14)],
-		"tree_tint": Color(0.78, 0.2, 0.1), "dungeon": "Crypte du Roi squelette"},
+		"tree_tint": Color(0.78, 0.2, 0.1), "dungeon": "Crypte du Roi squelette",
+		"outpost": "Avant-poste du Col ardent", "resources": {"wood": 3, "ore": 6, "herb": 4},
+		"world_boss": "ember_warden"},
 }
+# Ressources récoltables (monde ouvert) et artisanat.
+const RESOURCES := {
+	"wood": {"name": "Bois", "icon": "log", "color": Color(0.85, 0.6, 0.35)},
+	"ore": {"name": "Minerai", "icon": "ore", "color": Color(0.55, 0.85, 0.95)},
+	"herb": {"name": "Herbes", "icon": "herb", "color": Color(0.55, 0.95, 0.45)},
+}
+const RESOURCE_RESPAWN := 90.0
+const TELEPORT_COST := 15           # or (gratuit vers la capitale)
+const WORLD_BOSS_RESPAWN := 300.0   # 5 min
+const POTION_HERBS := 3             # herbes pour préparer une potion
+const CRAFT_RECIPES := [
+	{"id": "weapon", "name": "Forger une arme", "slot": "weapon", "cost": {"ore": 12, "wood": 6}, "gold": 60},
+	{"id": "armor", "name": "Forger une pièce d'armure", "slot": "armor", "cost": {"ore": 8, "wood": 8}, "gold": 50},
+	{"id": "jewel", "name": "Façonner un bijou", "slot": "jewel", "cost": {"ore": 10, "herb": 6}, "gold": 70},
+]
 const OPPOSITE_DIR := {"north": "south", "south": "north", "east": "west", "west": "east"}
 const DEATH_GOLD_LOSS := 0.1     # 10 % de l'or porté
 const DEATH_WEAR := 12.0         # points d'usure par mort (sur 100)

@@ -5,6 +5,7 @@ extends Node3D
 
 signal station_entered(kind: String)
 signal travel_requested(zone_id: String)
+signal hud_banner(text: String)
 
 const HALF := 70.0              # la zone fait 140 m de côté
 const ROAD_WIDTH := 3.6
@@ -22,6 +23,17 @@ var dungeon_pos := Vector3.INF
 var roads: Array = []           # [[Vector3, Vector3], ...] segments
 var camps: Array = []           # {pos, level, enemies, respawn, cleared}
 var chests: Array = []          # {pos, opened}
+var outpost_pos := Vector3.INF
+var teleport_pos := Vector3.INF
+var steward_pos := Vector3.INF
+var nodes: Array = []           # ressources : {pos, kind, ready, respawn, node, progress}
+var boss_pos := Vector3.INF
+var boss: Boss
+var _boss_respawn := 0.0
+var _gather_ring: MeshInstance3D
+static var safe_zones: Array = []   # [[centre, rayon]] : les ennemis n'y attaquent pas
+const SAFE_RADIUS := 12.0
+const GATHER_TIME := 1.1
 var _rng := RandomNumberGenerator.new()
 var _body: StaticBody3D
 var _pois: Array = []           # [pos, rayon] zones réservées
@@ -36,7 +48,19 @@ func _init(p_zone := "bois_cendres", p_from := "") -> void:
 	zdef = GameData.zone_def(zone_id)
 
 
+static func is_safe(p: Vector3) -> bool:
+	for s in safe_zones:
+		if Combat.flat_dist(p, s[0]) < float(s[1]):
+			return true
+	return false
+
+
+func _exit_tree() -> void:
+	safe_zones.clear()
+
+
 func _ready() -> void:
+	safe_zones.clear()
 	UiKit.fonts()
 	_rng.seed = int(zdef.get("seed", 1))
 	_build_ground()
@@ -47,6 +71,9 @@ func _ready() -> void:
 	_build_dungeon_entrance()
 	_build_camps()
 	_build_chests()
+	_build_outpost()
+	_build_resources()
+	_build_boss_arena()
 	_build_forest()
 	_pick_start()
 	get_tree().create_timer(1.0, false).timeout.connect(func(): _gate_armed = true)
@@ -167,7 +194,16 @@ func _layout_pois() -> void:
 		var p := _gate_pos(dir)
 		gates[dir] = {"pos": p, "zone": links[dir]}
 		_pois.append([p, 10.0])
-	_pois.append([Vector3.ZERO, 6.0])
+	if zdef.has("outpost"):
+		# L'avant-poste est au carrefour des routes.
+		outpost_pos = Vector3(_rng.randf_range(-8, 8), 0, _rng.randf_range(-8, 8))
+		_pois.append([outpost_pos, 14.0])
+		safe_zones.append([outpost_pos, SAFE_RADIUS])
+	else:
+		_pois.append([Vector3.ZERO, 6.0])
+	if zdef.has("world_boss"):
+		boss_pos = _free_spot(22.0, 18.0)
+		_pois.append([boss_pos, 12.0])
 	if zdef.has("dungeon"):
 		# Entrée de donjon : loin des sorties, pour donner envie d'explorer.
 		dungeon_pos = _free_spot(26.0, 16.0)
@@ -180,15 +216,23 @@ func _layout_pois() -> void:
 		var p := _free_spot(10.0, 8.0)
 		_pois.append([p, 2.0])
 		chests.append({"pos": p, "opened": false})
+	var res: Dictionary = zdef.get("resources", {})
+	for k in res:
+		for i in int(res[k]):
+			var p := _free_spot(5.0, 8.0)
+			_pois.append([p, 2.5])
+			nodes.append({"pos": p, "kind": k, "ready": true, "respawn": 0.0, "progress": 0.0})
 
 
 # ------------------------------------------------------------------ Routes
 func _build_roads() -> void:
-	var hub := Vector3(_rng.randf_range(-6, 6), 0, _rng.randf_range(-6, 6))
+	var hub := outpost_pos if outpost_pos != Vector3.INF else Vector3(_rng.randf_range(-6, 6), 0, _rng.randf_range(-6, 6))
 	for dir in gates:
 		_road(hub, gates[dir]["pos"] * 1.08)
 	if dungeon_pos != Vector3.INF:
 		_road(hub, dungeon_pos)
+	if boss_pos != Vector3.INF:
+		_road(_nearest_road_point(boss_pos), boss_pos, ROAD_WIDTH * 0.7)
 	# Sentiers secondaires vers la moitié des camps.
 	for i in camps.size():
 		if i % 2 == 0:
@@ -491,9 +535,299 @@ func _on_enemy_died(a: Actor) -> void:
 	if randf() < 0.55 or e.is_elite:
 		var g := int((3 + e.level * 2) * randf_range(0.7, 1.3) * (4.0 if e.is_elite else 1.0))
 		LootDrop.drop_gold(self, pos, g)
+	if e.is_boss:
+		# Boss du monde : gros butin, ressources, et retour dans 5 minutes.
+		LootDrop.drop_gold(self, pos, int((40 + e.level * 12) * randf_range(0.9, 1.2)))
+		for i in 4:
+			LootDrop.drop_item(self, pos, ItemFactory.random_item(e.level + 1, 3.0, 2 if i == 0 else 1))
+		for k in GameData.RESOURCES:
+			GameState.add_resource(k, 4 + _rng.randi() % 4)
+		Events.notify("Boss du monde vaincu ! Ressources récupérées.", Color(1, 0.75, 0.3))
+		_boss_respawn = GameData.WORLD_BOSS_RESPAWN
+		return
 	var drops := 2 if e.is_elite else (1 if randf() < 0.18 else 0)
 	for i in drops:
 		LootDrop.drop_item(self, pos, ItemFactory.random_item(e.level, 2.0 if e.is_elite else 1.0, 1 if (e.is_elite and i == 0) else 0))
+
+
+# ------------------------------------------------------------------ Avant-poste (zone sûre)
+func _build_outpost() -> void:
+	if outpost_pos == Vector3.INF:
+		return
+	var o := outpost_pos
+	# Tour de guet, maisons, tentes, drapeaux : lisible de loin.
+	var tower := _hex("building_tower_A_red.gltf")
+	if tower:
+		tower.position = o + Vector3(-7.5, 0, -6.0)
+		tower.scale = Vector3.ONE * 3.2
+		add_child(tower)
+		_solid(o + Vector3(-7.5, 0, -6.0), 2.2)
+	var home := _hex("building_home_B_red.gltf")
+	if home:
+		home.position = o + Vector3(7.5, 0, -6.5)
+		home.scale = Vector3.ONE * 4.2
+		home.rotation.y = -0.4
+		add_child(home)
+		_solid(o + Vector3(7.5, 0, -6.5), 1.8)
+	for tp in [Vector3(-8.5, 0, 4.5), Vector3(8.0, 0, 5.0)]:
+		var tent := _hex("tent.gltf")
+		if tent:
+			tent.position = o + tp
+			tent.scale = Vector3.ONE * 4.0
+			tent.rotation.y = atan2(-tp.x, -tp.z)
+			add_child(tent)
+			_solid(o + tp, 1.1)
+	for fp in [Vector3(-4, 0, -9), Vector3(4, 0, -9), Vector3(-10, 0, 0), Vector3(10, 0, 0)]:
+		var fl := _hex("flag_blue.gltf")
+		if fl:
+			fl.position = o + fp
+			fl.scale = Vector3.ONE * 4.5
+			add_child(fl)
+	Props.brazier(self, o + Vector3(0, 0, 1.5), 1.2)
+	for lp in [Vector3(-5, 0, 6), Vector3(5, 0, 6)]:
+		var post := Props.model("post_lantern.gltf")
+		if post:
+			post.position = o + lp
+			add_child(post)
+			Props.fire_light(post, Vector3(0, 2.6, 1.1), Color(1.0, 0.65, 0.3), 1.3, 7.0)
+	# Intendant : marchand, potions, réparation.
+	steward_pos = o + Vector3(4.5, 0, -3.0)
+	var table := ModelUtil.instance(GameData.DUNGEON_DIR + "table_medium.glb")
+	if table:
+		table.position = steward_pos
+		add_child(table)
+	for cf in ["crate_A_big.gltf", "barrel.gltf", "sack.gltf"]:
+		var n := _hex(cf)
+		if n:
+			n.position = steward_pos + Vector3(_rng.randf_range(-2.5, 2.5), 0, -1.6)
+			n.scale = Vector3.ONE * 3.0
+			add_child(n)
+	_solid(steward_pos, 1.0)
+	var sl := _label("Intendant", 46, Color(1, 0.9, 0.6))
+	sl.position = steward_pos + Vector3(0, 2.8, 0)
+	add_child(sl)
+	var sr := Fx.disc(1.4, Color(1, 0.85, 0.4), 0.18)
+	sr.position = steward_pos + Vector3(0, 0.06, 2.0)
+	add_child(sr)
+	# Téléporteur : pierre de passage bleue.
+	teleport_pos = o + Vector3(-4.0, 0, -3.0)
+	build_waystone(self, teleport_pos)
+	var name_lbl := _label(String(zdef["outpost"]), 54, Color(0.6, 0.85, 1.0))
+	name_lbl.position = o + Vector3(0, 6.5, -6.0)
+	add_child(name_lbl)
+	var safe := _label("Zone sûre", 34, Color(0.6, 0.85, 1.0))
+	safe.position = o + Vector3(0, 5.7, -6.0)
+	add_child(safe)
+	var ring := Fx.ground_quad(SAFE_RADIUS, Color(0.4, 0.7, 1.0), "ring", false)
+	(ring.material_override as StandardMaterial3D).albedo_color = Color(0.4, 0.7, 1.0, 0.25)
+	ring.position = o + Vector3(0, 0.05, 0)
+	add_child(ring)
+
+
+## Pierre de téléportation (partagée avec la capitale).
+static func build_waystone(parent: Node3D, p: Vector3) -> void:
+	var stone := StandardMaterial3D.new()
+	stone.albedo_color = Color(0.32, 0.3, 0.36)
+	stone.roughness = 0.9
+	var base := MeshInstance3D.new()
+	var bm := CylinderMesh.new()
+	bm.top_radius = 1.0
+	bm.bottom_radius = 1.25
+	bm.height = 0.35
+	bm.radial_segments = 8
+	base.mesh = bm
+	base.material_override = stone
+	base.position = p + Vector3(0, 0.17, 0)
+	parent.add_child(base)
+	var crystal := MeshInstance3D.new()
+	var pm := PrismMesh.new()
+	pm.size = Vector3(0.8, 2.6, 0.8)
+	crystal.mesh = pm
+	crystal.material_override = Fx.mat(Color(0.35, 0.7, 1.0), true, 0.9)
+	crystal.position = p + Vector3(0, 1.8, 0)
+	parent.add_child(crystal)
+	var tw := crystal.create_tween().set_loops()
+	tw.tween_property(crystal, "position:y", p.y + 2.1, 1.4).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(crystal, "position:y", p.y + 1.8, 1.4).set_trans(Tween.TRANS_SINE)
+	var sp := Fx.particles(p + Vector3(0, 1.0, 0), {"one_shot": false, "attach": true, "amount": 24, "life": 1.6,
+		"speed": 1.0, "speed_min": 0.3, "tex": "spark", "color": Color(0.5, 0.85, 1.0), "size": 0.12, "size_min": 0.05,
+		"gravity": Vector3(0, 0.9, 0), "explosive": 0.0, "ring": 1.0, "damping": 0.2})
+	sp.position = p + Vector3(0, 0.4, 0)
+	parent.add_child(sp)
+	var l := OmniLight3D.new()
+	l.light_color = Color(0.4, 0.7, 1.0)
+	l.light_energy = 2.0
+	l.omni_range = 7.0
+	l.position = p + Vector3(0, 2.2, 0)
+	parent.add_child(l)
+	var d := Fx.disc(1.5, Color(0.4, 0.75, 1.0), 0.35)
+	d.position = p + Vector3(0, 0.06, 2.0)
+	parent.add_child(d)
+	var lbl := Label3D.new()
+	lbl.font = UiKit.title_bold
+	lbl.text = "Téléporteur"
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.font_size = 46
+	lbl.outline_size = 12
+	lbl.pixel_size = 0.008
+	lbl.modulate = Color(0.6, 0.85, 1.0)
+	lbl.position = p + Vector3(0, 4.0, 0)
+	parent.add_child(lbl)
+
+
+# ------------------------------------------------------------------ Ressources
+func _build_resources() -> void:
+	for n in nodes:
+		var root := Node3D.new()
+		root.position = n["pos"]
+		add_child(root)
+		n["node"] = root
+		match String(n["kind"]):
+			"wood":
+				var logs := _hex("resource_lumber.gltf")
+				if logs:
+					logs.scale = Vector3.ONE * 4.0
+					logs.rotation.y = _rng.randf() * TAU
+					root.add_child(logs)
+				var stump := _hex("tree_single_A_cut.gltf")
+				if stump:
+					stump.scale = Vector3.ONE * 3.5
+					stump.position = Vector3(1.4, 0, -0.8)
+					root.add_child(stump)
+			"ore":
+				var rock := _hex("resource_stone.gltf")
+				if rock:
+					rock.scale = Vector3.ONE * 4.5
+					rock.rotation.y = _rng.randf() * TAU
+					root.add_child(rock)
+				for i in 3:
+					var cr := MeshInstance3D.new()
+					var pm := PrismMesh.new()
+					pm.size = Vector3(0.3, 0.9, 0.3)
+					cr.mesh = pm
+					cr.material_override = Fx.mat(Color(0.45, 0.85, 1.0), true, 0.95)
+					cr.position = Vector3(cos(i * 2.1) * 0.5, 0.6, sin(i * 2.1) * 0.5)
+					cr.rotation = Vector3(0.3 * cos(i * 2.1), 0, 0.3 * sin(i * 2.1))
+					root.add_child(cr)
+			_:
+				for i in 5:
+					var a := TAU * i / 5.0
+					var leaf := MeshInstance3D.new()
+					var sm := SphereMesh.new()
+					sm.radius = 0.28
+					sm.height = 0.5
+					leaf.mesh = sm
+					leaf.material_override = Fx.mat(Color(0.35, 0.8, 0.3), false)
+					leaf.position = Vector3(cos(a) * 0.4, 0.25, sin(a) * 0.4)
+					root.add_child(leaf)
+				var flower := MeshInstance3D.new()
+				var fm := SphereMesh.new()
+				fm.radius = 0.18
+				fm.height = 0.36
+				flower.mesh = fm
+				flower.material_override = Fx.mat(Color(0.8, 1.0, 0.45), true)
+				flower.position = Vector3(0, 0.6, 0)
+				root.add_child(flower)
+		var col: Color = GameData.RESOURCES[n["kind"]]["color"]
+		var glow := Fx.particles(Vector3.ZERO, {"one_shot": false, "attach": true, "amount": 6, "life": 1.5,
+			"speed": 0.4, "tex": "spark", "color": col, "size": 0.1, "size_min": 0.05,
+			"gravity": Vector3(0, 0.7, 0), "explosive": 0.0, "radius": 0.7})
+		glow.position = Vector3(0, 0.6, 0)
+		root.add_child(glow)
+		var lbl := _label(String(GameData.RESOURCES[n["kind"]]["name"]), 46, col)
+		lbl.position = Vector3(0, 2.0, 0)
+		root.add_child(lbl)
+	_gather_ring = Fx.disc(1.0, Color(1, 1, 1), 0.4)
+	_gather_ring.visible = false
+	add_child(_gather_ring)
+
+
+func _gather(p: Player, delta: float) -> void:
+	var active: Dictionary = {}
+	for n in nodes:
+		if n["ready"] and Combat.flat_dist(p.global_position, n["pos"]) < 2.3:
+			active = n
+			break
+	for n in nodes:
+		if not is_same(n, active):
+			n["progress"] = 0.0
+		if not n["ready"]:
+			n["respawn"] -= delta
+			if n["respawn"] <= 0.0:
+				n["ready"] = true
+				(n["node"] as Node3D).visible = true
+	if active.is_empty():
+		_gather_ring.visible = false
+		return
+	# Récolte automatique en restant à côté (le joueur peut combattre en même temps).
+	active["progress"] += delta
+	var t: float = active["progress"] / GATHER_TIME
+	var col: Color = GameData.RESOURCES[active["kind"]]["color"]
+	_gather_ring.visible = true
+	_gather_ring.global_position = Vector3(active["pos"].x, 0.07, active["pos"].z)
+	_gather_ring.scale = Vector3.ONE * lerpf(0.3, 1.8, t)
+	(_gather_ring.material_override as StandardMaterial3D).albedo_color = Color(col.r, col.g, col.b, 0.45)
+	if t >= 1.0:
+		var amount := 2 + _rng.randi() % 3 + int(zdef["level"]) / 4
+		GameState.add_resource(active["kind"], amount)
+		active["ready"] = false
+		active["progress"] = 0.0
+		active["respawn"] = GameData.RESOURCE_RESPAWN
+		(active["node"] as Node3D).visible = false
+		_gather_ring.visible = false
+		var pos: Vector3 = active["pos"]
+		Fx.text(pos + Vector3(0, 2.2, 0), "+%d %s" % [amount, GameData.RESOURCES[active["kind"]]["name"]], col)
+		Fx.embers(pos + Vector3(0, 0.6, 0), col, 14, 0.7)
+		Fx.ring(pos + Vector3(0, 0.1, 0), 1.6, col, 0.35)
+
+
+# ------------------------------------------------------------------ Boss du monde
+func _build_boss_arena() -> void:
+	if boss_pos == Vector3.INF:
+		return
+	for i in 8:
+		var a := TAU * i / 8.0
+		var r := _hex("rock_single_D.gltf" if i % 2 == 0 else "rock_single_E.gltf")
+		if r:
+			r.position = boss_pos + Vector3(cos(a), 0, sin(a)) * 9.5
+			r.scale = Vector3.ONE * 5.5
+			r.rotation.y = a
+			add_child(r)
+	for i in 4:
+		var a2 := TAU * i / 4.0 + 0.4
+		Props.brazier(self, boss_pos + Vector3(cos(a2), 0, sin(a2)) * 8.0, 1.2, Color(1.0, 0.3, 0.1))
+	var sk := Props.model("ribcage.gltf")
+	if sk:
+		sk.position = boss_pos + Vector3(2.5, 0, 3.0)
+		add_child(sk)
+	var lbl := _label("Antre de " + String(GameData.ENEMIES[zdef["world_boss"]]["name"]), 48, Color(1.0, 0.45, 0.3))
+	lbl.position = boss_pos + Vector3(0, 6.0, -8.0)
+	add_child(lbl)
+	_spawn_boss()
+
+
+func _spawn_boss() -> void:
+	boss = Boss.new()
+	boss.setup(zdef["world_boss"], int(zdef["max_level"]) + 1, 0, false)
+	boss.position = boss_pos + Vector3(0, 0.5, 0)
+	boss.home = boss_pos
+	boss.leash = 24.0
+	add_child(boss)
+	boss.died.connect(_on_enemy_died)
+
+
+## Utilisé par le boss pour invoquer des serviteurs.
+func spawn_enemy(kind: String, pos: Vector3, elite: bool) -> Enemy:
+	var e := Enemy.new()
+	e.setup(kind, int(zdef["level"]) + 2, 0, elite)
+	e.position = pos
+	add_child(e)
+	e.died.connect(_on_enemy_died)
+	return e
+
+
+func boss_alive() -> bool:
+	return is_instance_valid(boss) and boss.alive
 
 
 # ------------------------------------------------------------------ Coffres
@@ -658,6 +992,9 @@ func _label(text: String, size: int, color: Color) -> Label3D:
 
 
 func _pick_start() -> void:
+	if arrive_from == "tp" and teleport_pos != Vector3.INF:
+		player_start = teleport_pos + Vector3(0, 0.5, 3.0)
+		return
 	if arrive_from == "dungeon" and dungeon_pos != Vector3.INF:
 		player_start = dungeon_pos + Vector3(0, 0.5, 3.0)
 		return
@@ -692,6 +1029,23 @@ func _process(delta: float) -> void:
 		if near and not _inside.get("portal", false):
 			station_entered.emit("portal")
 		_inside["portal"] = near
+	# Avant-poste : découverte, téléporteur, intendant
+	if outpost_pos != Vector3.INF:
+		if Combat.flat_dist(pp, outpost_pos) < SAFE_RADIUS and GameState.discover(zone_id):
+			Events.notify("Avant-poste découvert : téléporteur activé !", Color(0.55, 0.85, 1.0))
+			hud_banner.emit(String(zdef["outpost"]).to_upper())
+		for st in [["teleport", teleport_pos], ["outpost", steward_pos]]:
+			var near2 := Combat.flat_dist(pp, st[1] + Vector3(0, 0, 2.0)) < 1.5
+			if near2 and not _inside.get(st[0], false):
+				station_entered.emit(st[0])
+			_inside[st[0]] = near2
+	_gather(p, delta)
+	# Boss du monde
+	if boss_pos != Vector3.INF and not boss_alive():
+		_boss_respawn -= delta
+		if _boss_respawn <= 0.0 and Combat.flat_dist(pp, boss_pos) > 30.0:
+			_spawn_boss()
+			Events.notify("%s est de retour dans %s !" % [boss.display_name, zdef["name"]], Color(1, 0.45, 0.3))
 	# Coffres
 	for c in chests:
 		if not c["opened"] and Combat.flat_dist(pp, c["pos"]) < 2.2:

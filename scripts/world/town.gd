@@ -19,6 +19,7 @@ var arrive_from := ""
 var gate_pos := Vector3(-17.5, 0, 0)     # sortie ouest vers le Bois des Cendres
 var gate_zone := "bois_cendres"
 var _gate_armed := false
+var teleport_pos := Vector3(-4.5, 0, 10.5)
 # Maisons de la capitale, hors de l'enceinte du hub.
 const HOUSES := [["building_castle_red.gltf", Vector3(0, 0, -30), 3.2, 0.0], ["building_tavern_red.gltf", Vector3(-19, 0, -21), 4.2, 0.6],
 	["building_market_red.gltf", Vector3(18, 0, -21), 4.2, -0.5], ["building_church_red.gltf", Vector3(-27, 0, -9), 4.0, 1.2],
@@ -217,8 +218,11 @@ func _ready() -> void:
 		gl.modulate = txt[3]
 		gl.position = Vector3(-lim - 1.0, txt[2], 0)
 		add_child(gl)
+	Region.build_waystone(self, teleport_pos)
 	if arrive_from == gate_zone:
 		player_start = Vector3(-lim + 3.0, 0.5, 0)
+	elif arrive_from == "tp":
+		player_start = teleport_pos + Vector3(2.5, 0.5, 1.5)
 	get_tree().create_timer(1.0, false).timeout.connect(func(): _gate_armed = true)
 
 	# Mannequin d'entraînement
@@ -306,6 +310,10 @@ func _process(_delta: float) -> void:
 		_gate_armed = false
 		travel_requested.emit(gate_zone)
 		return
+	var near_tp := Combat.flat_dist(p.global_position, teleport_pos + Vector3(0, 0, 2.0)) < 1.5
+	if near_tp and not _inside.get("teleport", false):
+		station_entered.emit("teleport")
+	_inside["teleport"] = near_tp
 	for k in stations:
 		var near := Combat.flat_dist(p.global_position, stations[k]["trigger"]) < 1.6
 		if near and not _inside.get(k, false):

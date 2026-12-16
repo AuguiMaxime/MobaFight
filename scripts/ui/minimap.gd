@@ -96,6 +96,22 @@ func _draw_region(r: Rect2) -> void:
 		gp = gp.clamp(Vector2(6, 6), size - Vector2(6, 6))
 		draw_circle(gp, 5.5, Color(0.05, 0.03, 0.02))
 		draw_circle(gp, 4.0, dg["color"])
+	if region.outpost_pos != Vector3.INF:
+		var op: Vector2 = to_map.call(region.outpost_pos)
+		draw_circle(op, Region.SAFE_RADIUS * REGION_SCALE, Color(0.4, 0.7, 1.0, 0.18))
+		if r.grow(-4).has_point(op):
+			Icons.draw(self, "crystal", op, 6.5, Color(0.5, 0.85, 1.0))
+	for n in region.nodes:
+		if not n["ready"] or Combat.flat_dist(center, n["pos"]) > 35.0:
+			continue
+		var np: Vector2 = to_map.call(n["pos"])
+		if r.grow(-3).has_point(np):
+			draw_circle(np, 2.8, GameData.RESOURCES[n["kind"]]["color"])
+	if region.boss_pos != Vector3.INF and region.boss_alive():
+		var bp: Vector2 = to_map.call(region.boss_pos)
+		bp = bp.clamp(Vector2(8, 8), size - Vector2(8, 8))
+		draw_circle(bp, 8.0, Color(0.3, 0.02, 0.0, 0.8))
+		Icons.draw(self, "skull", bp, 7.5, Color(1, 0.5, 0.15))
 	if region.dungeon_pos != Vector3.INF:
 		var dp: Vector2 = to_map.call(region.dungeon_pos)
 		if r.grow(-4).has_point(dp):

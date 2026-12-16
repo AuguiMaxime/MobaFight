@@ -22,6 +22,7 @@ func _ready() -> void:
 	hud.go_town.connect(go_town)
 	hud.go_dungeon.connect(go_dungeon)
 	hud.new_character.connect(_on_new_character)
+	hud.teleport.connect(func(z: String): go_zone(z, "tp"))
 	Events.player_died.connect(_on_player_died)
 	Events.dungeon_exit_reached.connect(_on_dungeon_exit)
 	if GameState.has_character():
@@ -128,6 +129,7 @@ func _load_world(kind: String, difficulty: int, from := "") -> void:
 		add_child(r)
 		r.station_entered.connect(hud.open_station)
 		r.travel_requested.connect(_travel)
+		r.hud_banner.connect(func(t: String): hud.show_banner(t, Color(0.55, 0.85, 1.0)))
 		start = r.player_start
 		sun.light_energy = 0.75
 		sun.light_color = Color(1.0, 0.72, 0.5)
@@ -174,7 +176,7 @@ func _load_world(kind: String, difficulty: int, from := "") -> void:
 		hud.set_zone(current_zone, current_world as Region)
 		var z := GameData.zone_def(current_zone)
 		var dg := GameData.zone_danger(current_zone, GameState.level)
-		if from != "" and from != "dungeon":
+		if from != "" and from != "dungeon" and from != "tp":
 			hud.show_banner(String(z["name"]).to_upper(), dg["color"])
 		if z["kind"] != "town":
 			Events.notify("%s · Niv. %d-%d · %s" % [z["name"], int(z["level"]), int(z["max_level"]), dg["name"]], dg["color"])

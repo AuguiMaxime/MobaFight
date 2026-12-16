@@ -18,7 +18,7 @@ func ai_move(delta: float) -> Vector3:
 	if not _announced:
 		_announced = true
 		Events.boss_health.emit(hp, max_hp, display_name)
-		Events.notify("Le Roi squelette se réveille !", Color(1, 0.4, 0.3))
+		Events.notify("%s se réveille !" % display_name, Color(1, 0.4, 0.3))
 	_slam_cd -= delta
 	if _enraged:
 		_spin_cd -= delta
@@ -33,7 +33,7 @@ func ai_move(delta: float) -> Vector3:
 		_enraged = true
 		move_speed *= 1.35
 		interval *= 0.8
-		Events.notify("Le Roi squelette entre en rage !", Color(1, 0.3, 0.2))
+		Events.notify("%s entre en rage !" % display_name, Color(1, 0.3, 0.2))
 		play_anim("Taunt", 0.1, 1.0, 1.2)
 		Fx.explosion(global_position, 3.0, Color(1, 0.25, 0.05), 1.5)
 		var fire := Fx.particles(Vector3.ZERO, {"one_shot": false, "attach": true, "amount": 40, "life": 0.8,
@@ -96,7 +96,7 @@ func _spin() -> void:
 
 func _summon_minions() -> void:
 	play_anim("Taunt", 0.1, 1.0, 1.5)
-	Events.notify("Le Roi appelle ses serviteurs !", Color(1, 0.5, 0.2))
+	Events.notify("%s appelle ses serviteurs !" % display_name, Color(1, 0.5, 0.2))
 	var dungeon := get_parent()
 	for i in 4:
 		var off := Vector3(cos(TAU * i / 4.0), 0, sin(TAU * i / 4.0)) * 3.5

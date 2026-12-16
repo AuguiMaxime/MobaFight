@@ -124,6 +124,9 @@ func _acquire_target() -> void:
 	var t := Combat.nearest(team, global_position, rng, not aggro)
 	if t == null and aggro:
 		t = Combat.nearest(team, global_position, rng, false)
+	if t and Region.is_safe(t.global_position):
+		t = null   # les avant-postes sont des zones sûres
+		aggro = false
 	if t and not aggro:
 		aggro = true
 		# Alerte les alliés proches.

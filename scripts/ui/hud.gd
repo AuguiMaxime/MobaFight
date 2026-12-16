@@ -3,6 +3,7 @@ extends CanvasLayer
 ## Interface en jeu : portrait, barres, joystick, boutons de sorts façon Wild Rift, mini-carte, panneaux.
 
 signal go_town
+signal teleport(zone_id: String)
 signal go_dungeon(difficulty: int)
 signal new_character
 
@@ -1009,6 +1010,10 @@ func open_station(kind: String) -> void:
 			_open_stash()
 		"portal":
 			_open_portal()
+		"teleport":
+			_open_teleport()
+		"outpost":
+			_open_merchant("Intendant de l'avant-poste")
 
 
 func _res_chips() -> HBoxContainer:
@@ -1016,11 +1021,14 @@ func _res_chips() -> HBoxContainer:
 	h.add_child(_chip("coin", str(GameState.gold), Color(1, 0.8, 0.3)))
 	h.add_child(_chip("crystal", str(GameState.fragments), Color(0.55, 0.85, 1.0)))
 	h.add_child(_chip("potion", "%d/%d" % [GameState.potions, GameData.POTION_MAX], Color(1, 0.35, 0.4)))
+	for k in GameData.RESOURCES:
+		var rd: Dictionary = GameData.RESOURCES[k]
+		h.add_child(_chip(rd["icon"], str(int(GameState.resources.get(k, 0))), rd["color"]))
 	return h
 
 
-func _open_merchant() -> void:
-	var f := _frame("Marchand", Vector2(1000, 660))
+func _open_merchant(title := "Marchand") -> void:
+	var f := _frame(title, Vector2(1100, 700))
 	var pc: Control = f[0]
 	var content: VBoxContainer = f[1]
 	var refresh := func():
@@ -1040,6 +1048,26 @@ func _open_merchant() -> void:
 		b2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		h.add_child(b2)
 		content.add_child(h)
+		var h2 := UiKit.hbox(10)
+		var b3 := UiKit.button("Préparer une potion  (%d herbes)" % GameData.POTION_HERBS, func():
+			if GameState.brew_potion():
+				Events.notify("Potion préparée", Color(0.6, 1, 0.6))
+			else:
+				Events.notify("Pas assez d'herbes (ou maximum)", Color(1, 0.4, 0.4))
+			_refresh_panel(), 56, false)
+		b3.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h2.add_child(b3)
+		var rc := GameState.repair_cost()
+		var b4 := UiKit.button("Réparer  (%d or)" % rc if rc > 0 else "Équipement intact", func():
+			if GameState.repair_all():
+				Events.notify("Équipement réparé", Color(0.6, 1, 0.6))
+			else:
+				Events.notify("Pas assez d'or", Color(1, 0.4, 0.4))
+			_refresh_panel(), 56, false)
+		b4.disabled = rc <= 0
+		b4.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h2.add_child(b4)
+		content.add_child(h2)
 		content.add_child(_section("Vendre"))
 		var grid := GridContainer.new()
 		grid.columns = 2
@@ -1089,6 +1117,25 @@ func _open_forge() -> void:
 				Events.notify("Pas assez d'or", Color(1, 0.4, 0.4)), 54, rc > 0)
 		rep.disabled = rc <= 0
 		content.add_child(rep)
+		content.add_child(_section("Artisanat (ressources récoltées dans le monde)"))
+		var ch := UiKit.hbox(10)
+		for rcp in GameData.CRAFT_RECIPES:
+			var recipe: Dictionary = rcp
+			var parts := []
+			for k in recipe["cost"]:
+				parts.append("%d %s" % [int(recipe["cost"][k]), String(GameData.RESOURCES[k]["name"]).to_lower()])
+			var ok := GameState.can_pay(recipe["cost"], int(recipe["gold"]))
+			var cb := UiKit.button("%s\n%s · %d or" % [recipe["name"], ", ".join(parts), int(recipe["gold"])], func():
+				var it := GameState.craft(recipe)
+				if it.is_empty():
+					Events.notify("Ressources ou place insuffisantes", Color(1, 0.4, 0.4))
+				else:
+					Events.notify("Fabriqué : %s" % ItemFactory.display_name(it), GameData.RARITIES[int(it["rarity"])]["color"])
+				_refresh_panel(), 70, ok)
+			cb.add_theme_font_size_override("font_size", 15)
+			cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			ch.add_child(cb)
+		content.add_child(ch)
 		content.add_child(_section("Améliorer l'équipement porté"))
 		var list := UiKit.vbox(8)
 		for slot in GameData.SLOTS:
@@ -1186,6 +1233,38 @@ func _open_portal() -> void:
 		h.add_child(tv)
 		b.add_child(h)
 		content.add_child(b)
+	_open(f[0])
+
+
+## Téléporteur : capitale (gratuit) et avant-postes découverts.
+func _open_teleport() -> void:
+	var f := _frame("Téléporteur", Vector2(760, 600))
+	var content: VBoxContainer = f[1]
+	content.add_child(UiKit.label("Voyagez vers la capitale ou un avant-poste déjà découvert.", 18, UiKit.ASH))
+	var here := str(get_parent().get("current_zone")) if get_parent() else ""
+	var dests: Array = [GameData.CAPITAL] + GameState.discovered
+	var any := false
+	for z in dests:
+		var zid: String = z
+		if zid == here:
+			continue
+		any = true
+		var zd := GameData.zone_def(zid)
+		var dg := GameData.zone_danger(zid, GameState.level)
+		var cost := 0 if zid == GameData.CAPITAL else GameData.TELEPORT_COST
+		var place: String = zd["name"] if zd["kind"] == "town" else "%s (%s)" % [zd.get("outpost", "Avant-poste"), zd["name"]]
+		var b := UiKit.button("%s   ·   %s" % [place, "gratuit" if cost == 0 else "%d or" % cost], func():
+			if GameState.gold < cost:
+				Events.notify("Pas assez d'or", Color(1, 0.4, 0.4))
+				return
+			GameState.gold -= cost
+			Events.gold_changed.emit()
+			close_panel()
+			teleport.emit(zid), 64, false)
+		b.add_theme_color_override("font_color", dg["color"])
+		content.add_child(b)
+	if not any:
+		content.add_child(UiKit.label("Aucune autre destination : explorez le monde pour découvrir des avant-postes.", 18, UiKit.PARCHMENT))
 	_open(f[0])
 
 

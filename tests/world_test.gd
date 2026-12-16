@@ -8,6 +8,7 @@ var main: Node
 
 func _ready() -> void:
 	await _run()
+	await _run_v06()
 	print("WORLD TEST OK")
 	get_tree().quit()
 
@@ -91,3 +92,60 @@ func _run() -> void:
 	main.go_town()
 	await _frames(10)
 	assert(main.current_world is Town)
+
+
+## v0.6 : avant-postes, téléporteurs, récolte, artisanat, boss du monde.
+func _run_v06() -> void:
+	main.go_zone("bois_cendres", "capital")
+	await _frames(10)
+	var r: Region = main.current_world
+	var p: Player = main.player
+	p.invuln_time = 9999.0
+	assert(r.outpost_pos != Vector3.INF)
+	assert(Region.is_safe(r.outpost_pos))
+	# Découverte de l'avant-poste
+	await _frames(70)
+	p.global_position = r.outpost_pos + Vector3(0, 0.5, 4)
+	await _frames(5)
+	assert(GameState.discovered.has("bois_cendres"))
+	print("avant-poste découvert OK")
+	# Récolte
+	var n: Dictionary = r.nodes[0]
+	var before := int(GameState.resources[n["kind"]])
+	p.global_position = n["pos"] + Vector3(0.8, 0.5, 0.8)
+	await _frames(90)
+	assert(int(GameState.resources[n["kind"]]) > before and not n["ready"])
+	print("récolte OK : ", GameState.resources)
+	# Artisanat + potion
+	GameState.resources = {"wood": 50, "ore": 50, "herb": 50}
+	GameState.gold = 1000
+	var it := GameState.craft(GameData.CRAFT_RECIPES[0])
+	assert(not it.is_empty() and int(it["rarity"]) >= 1)
+	GameState.potions = 0
+	assert(GameState.brew_potion() and GameState.potions == 1)
+	print("artisanat OK : ", ItemFactory.display_name(it))
+	# Boss du monde
+	assert(r.boss_alive())
+	var b := r.boss
+	print("boss du monde : ", b.display_name, " niv ", b.level)
+	b.take_damage(9999999.0, p)
+	await _frames(10)
+	assert(not r.boss_alive())
+	print("boss du monde vaincu OK")
+	# Téléporteur vers la capitale puis vers l'avant-poste
+	main.hud._open_teleport()
+	await _frames(2)
+	main.hud.close_panel()
+	main.go_zone("capital", "tp")
+	await _frames(10)
+	assert(main.current_world is Town)
+	main.go_zone("bois_cendres", "tp")
+	await _frames(10)
+	r = main.current_world
+	assert(Combat.flat_dist(main.player.global_position, r.teleport_pos) < 5.0)
+	print("téléporteur OK")
+	# Panneaux
+	for k in ["outpost", "teleport", "forge", "merchant"]:
+		main.hud.open_station(k)
+		await _frames(2)
+		main.hud.close_panel()

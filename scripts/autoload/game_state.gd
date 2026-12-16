@@ -15,6 +15,8 @@ var talents: Dictionary = {}       # talent id -> rang
 var max_difficulty: int = 0        # index de la difficulté max débloquée
 var dungeons_cleared: int = 0
 var next_item_id: int = 1
+var resources: Dictionary = {"wood": 0, "ore": 0, "herb": 0}
+var discovered: Array = []          # zones dont l'avant-poste (téléporteur) est découvert
 
 
 func _ready() -> void:
@@ -39,6 +41,8 @@ func new_character(cid: String) -> void:
 	max_difficulty = 0
 	dungeons_cleared = 0
 	next_item_id = 1
+	resources = {"wood": 0, "ore": 0, "herb": 0}
+	discovered = []
 	# Arme de départ
 	var weapon := ItemFactory.create_item(1, 0, "weapon")
 	equipment["weapon"] = weapon
@@ -318,6 +322,58 @@ func repair_all() -> bool:
 	return true
 
 
+# ---------------------------------------------------------------- Ressources & artisanat
+func add_resource(kind: String, amount: int) -> void:
+	resources[kind] = int(resources.get(kind, 0)) + amount
+	Events.gold_changed.emit()
+
+
+func discover(zone_id: String) -> bool:
+	if discovered.has(zone_id):
+		return false
+	discovered.append(zone_id)
+	save_game()
+	return true
+
+
+func can_pay(cost: Dictionary, gold_cost: int) -> bool:
+	if gold < gold_cost:
+		return false
+	for k in cost:
+		if int(resources.get(k, 0)) < int(cost[k]):
+			return false
+	return true
+
+
+func craft(recipe: Dictionary) -> Dictionary:
+	if inventory.size() >= GameData.INVENTORY_SIZE or not can_pay(recipe["cost"], int(recipe["gold"])):
+		return {}
+	gold -= int(recipe["gold"])
+	for k in recipe["cost"]:
+		resources[k] = int(resources[k]) - int(recipe["cost"][k])
+	var slot: String = recipe["slot"]
+	if slot == "armor":
+		slot = ["helm", "chest", "gloves", "boots"][randi() % 4]
+	elif slot == "jewel":
+		slot = ["ring", "amulet"][randi() % 2]
+	# Artisanat : au moins magique, bonne chance de rare.
+	var item := ItemFactory.create_item(level + 1, ItemFactory.roll_rarity(2.5, 1), slot)
+	add_item(item)
+	save_game()
+	Events.gold_changed.emit()
+	return item
+
+
+func brew_potion() -> bool:
+	if potions >= GameData.POTION_MAX or int(resources.get("herb", 0)) < GameData.POTION_HERBS:
+		return false
+	resources["herb"] = int(resources["herb"]) - GameData.POTION_HERBS
+	potions += 1
+	save_game()
+	Events.gold_changed.emit()
+	return true
+
+
 func new_item_id() -> int:
 	next_item_id += 1
 	return next_item_id
@@ -327,7 +383,8 @@ func new_item_id() -> int:
 func to_dict() -> Dictionary:
 	return {"class_id": class_id, "level": level, "xp": xp, "gold": gold, "fragments": fragments,
 		"potions": potions, "inventory": inventory, "equipment": equipment, "stash": stash, "talents": talents,
-		"max_difficulty": max_difficulty, "dungeons_cleared": dungeons_cleared, "next_item_id": next_item_id}
+		"max_difficulty": max_difficulty, "dungeons_cleared": dungeons_cleared, "next_item_id": next_item_id,
+		"resources": resources, "discovered": discovered}
 
 
 func save_game() -> void:
@@ -366,6 +423,14 @@ func load_game() -> void:
 	max_difficulty = int(d.get("max_difficulty", 0))
 	dungeons_cleared = int(d.get("dungeons_cleared", 0))
 	next_item_id = int(d.get("next_item_id", 1))
+	resources = {"wood": 0, "ore": 0, "herb": 0}
+	var rs: Dictionary = d.get("resources", {})
+	for k in rs:
+		resources[k] = int(rs[k])
+	discovered = []
+	for z in d.get("discovered", []):
+		if GameData.ZONES.has(str(z)):
+			discovered.append(str(z))
 
 
 func delete_character() -> void:

@@ -226,6 +226,21 @@ static func _draw_shape(ci: CanvasItem, kind: String, c: Vector2, r: float, col:
 		"amulet":
 			ci.draw_arc(c + Vector2(0, -0.35) * r, r * 0.55, 0.2, PI - 0.2, 16, col, w * 0.7, true)
 			_poly(ci, [c + Vector2(0, 0.05) * r, c + Vector2(0.35, 0.4) * r, c + Vector2(0, 0.85) * r, c + Vector2(-0.35, 0.4) * r], col)
+		"log":
+			for i in 3:
+				var y := (0.45 - i * 0.42) * r
+				var x0 := (-0.1 if i == 1 else 0.0) * r
+				_poly(ci, [c + Vector2(-0.75 * r + x0, y - 0.18 * r), c + Vector2(0.6 * r + x0, y - 0.18 * r), c + Vector2(0.6 * r + x0, y + 0.18 * r), c + Vector2(-0.75 * r + x0, y + 0.18 * r)], col)
+				ci.draw_circle(c + Vector2(0.6 * r + x0, y), r * 0.2, col.lightened(0.3))
+		"ore":
+			_poly(ci, [c + Vector2(-0.8, 0.7) * r, c + Vector2(-0.5, -0.1) * r, c + Vector2(0.0, -0.45) * r, c + Vector2(0.55, -0.2) * r, c + Vector2(0.8, 0.7) * r], col.darkened(0.35))
+			_poly(ci, [c + Vector2(-0.1, -0.85) * r, c + Vector2(0.15, -0.2) * r, c + Vector2(-0.1, 0.3) * r, c + Vector2(-0.35, -0.2) * r], col)
+			_poly(ci, [c + Vector2(0.35, -0.55) * r, c + Vector2(0.55, -0.05) * r, c + Vector2(0.3, 0.3) * r, c + Vector2(0.15, -0.05) * r], col)
+		"herb":
+			_line(ci, c + Vector2(0, 0.8) * r, c + Vector2(0, -0.3) * r, col, w)
+			_poly(ci, [c + Vector2(0, 0.1) * r, c + Vector2(-0.7, -0.2) * r, c + Vector2(-0.45, 0.35) * r], col)
+			_poly(ci, [c + Vector2(0, -0.1) * r, c + Vector2(0.7, -0.45) * r, c + Vector2(0.5, 0.15) * r], col)
+			ci.draw_circle(c + Vector2(0, -0.5) * r, r * 0.25, col.lightened(0.35))
 		"close":
 			_line(ci, c + Vector2(-0.55, -0.55) * r, c + Vector2(0.55, 0.55) * r, col, w * 1.4)
 			_line(ci, c + Vector2(0.55, -0.55) * r, c + Vector2(-0.55, 0.55) * r, col, w * 1.4)
