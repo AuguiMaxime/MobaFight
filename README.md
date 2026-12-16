@@ -63,12 +63,13 @@ Ajouter une arme, un sort, une classe, un ennemi ou un talent = ajouter une entr
 godot --headless --path . res://tests/smoke_test.tscn   # les 6 classes : ville, donjon, sorts, boss, loot, panneaux
 godot --headless --path . res://tests/touch_test.tscn   # joystick, tap, glisser-viser, annulation
 godot --headless --path . res://tests/combat_test.tscn  # dash à charges, invincibilité, annulations, titube, écrasement
+godot --headless --path . res://tests/world_test.tscn   # monde ouvert : zones, camps, coffres, donjon depuis la zone, mort et réparation
 ```
 
 ## Crédits
 
 Modèles 3D : packs **KayKit** par Kay Lousberg ([kaylousberg.com](https://kaylousberg.com)), licence **CC0** :
-Adventurers 1.0, Skeletons 1.0, Dungeon Remastered 1.0, Halloween Bits 1.0. Les fichiers de licence sont dans `assets/kaykit/*/LICENSE.txt`.
+Adventurers 1.0, Skeletons 1.0, Dungeon Remastered 1.0, Halloween Bits 1.0, Medieval Hexagon 1.0 (bâtiments, arbres, montagnes, camps). Les fichiers de licence sont dans `assets/kaykit/*/LICENSE.txt`.
 
 Polices : **Cinzel** (Natanael Gama) et **Alegreya Sans** (Huerta Tipográfica), licence **SIL Open Font License** (fichiers OFL dans `assets/fonts/`).
 

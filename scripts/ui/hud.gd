@@ -27,6 +27,8 @@ var boss_bar: FancyBar
 var boss_lbl: Label
 var toasts: VBoxContainer
 var banner: Label
+var zone_lbl: Label
+var zone_sub: Label
 var skill_name_lbl: Label
 var joy: JoystickView
 var cancel_zone: ActionButton
@@ -121,6 +123,29 @@ func set_player(p: Player, town: bool) -> void:
 
 func set_dungeon(gen: DungeonGenerator) -> void:
 	minimap.gen = gen
+	minimap.region = null
+	zone_lbl.text = "Crypte du Roi squelette"
+	zone_lbl.add_theme_color_override("font_color", UiKit.PARCHMENT)
+	zone_sub.text = "Donjon"
+	zone_sub.add_theme_color_override("font_color", UiKit.ASH)
+	_layout()
+
+
+## Zone du monde ouvert (ou capitale) : nom, niveaux, danger coloré, carte.
+func set_zone(zone_id: String, region: Region) -> void:
+	var z := GameData.zone_def(zone_id)
+	var dg := GameData.zone_danger(zone_id, GameState.level)
+	minimap.gen = null
+	minimap.region = region
+	minimap.visible = region != null
+	zone_lbl.text = String(z["name"])
+	zone_lbl.add_theme_color_override("font_color", dg["color"])
+	if z["kind"] == "town":
+		zone_sub.text = "Capitale · zone sûre"
+	else:
+		zone_sub.text = "Niv. %d-%d · %s" % [int(z["level"]), int(z["max_level"]), dg["name"]]
+	zone_sub.add_theme_color_override("font_color", Color(dg["color"]).lerp(UiKit.PARCHMENT, 0.35))
+	_layout()
 
 
 # ------------------------------------------------------------------ Construction
@@ -260,6 +285,18 @@ func _build_menu_buttons() -> void:
 	minimap = Minimap.new()
 	minimap.size = Vector2(170, 130)
 	root.add_child(minimap)
+	zone_lbl = UiKit.title("", 20, UiKit.PARCHMENT)
+	zone_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	zone_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	zone_lbl.add_theme_constant_override("outline_size", 6)
+	zone_lbl.add_theme_color_override("font_outline_color", Color(0.05, 0.02, 0.01))
+	root.add_child(zone_lbl)
+	zone_sub = UiKit.label("", 15, UiKit.ASH)
+	zone_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	zone_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	zone_sub.add_theme_constant_override("outline_size", 5)
+	zone_sub.add_theme_color_override("font_outline_color", Color(0.05, 0.02, 0.01))
+	root.add_child(zone_sub)
 	var h := UiKit.hbox(10)
 	h.name = "MenuButtons"
 	root.add_child(h)
@@ -291,6 +328,11 @@ func _layout() -> void:
 	var mb: Control = root.get_node("MenuButtons")
 	mb.position = Vector2(vp.x - 3 * 64 - 2 * 10 - 18, 14)
 	minimap.position = Vector2(vp.x - 170 - 18, 90)
+	var zy := 90.0 + (136.0 if minimap.visible else 0.0)
+	zone_lbl.position = Vector2(vp.x - 18 - 400, zy)
+	zone_lbl.size = Vector2(400, 26)
+	zone_sub.position = Vector2(vp.x - 18 - 400, zy + 25)
+	zone_sub.size = Vector2(400, 20)
 	boss_box.position = Vector2(maxf(vp.x * 0.5 - 260, 476), 14)
 	toasts.position = Vector2(vp.x * 0.5 - 320, 110)
 	toasts.size = Vector2(640, 0)
@@ -679,6 +721,11 @@ func _item_card(item, slot: String, cb: Callable, tile := false, extra := "") ->
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var top := UiKit.label(GameData.SLOT_NAMES.get(slot, slot) if slot != "" else "", 13, UiKit.ASH)
+		if item != null and float(item.get("dur", 100.0)) < 100.0:
+			var dur := float(item["dur"])
+			top.text += "   ·   " + ("CASSÉ" if dur <= 0.0 else "usure %d %%" % int(100.0 - dur))
+			if dur <= 0.0:
+				top.add_theme_color_override("font_color", Color(1, 0.35, 0.3))
 		var name := UiKit.label(ItemFactory.display_name(item) if item != null else "Vide", 18, col if item != null else UiKit.ASH)
 		name.add_theme_font_override("font", UiKit.body_bold)
 		name.clip_text = true
@@ -1034,6 +1081,14 @@ func _open_forge() -> void:
 		r2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		h.add_child(r2)
 		content.add_child(h)
+		var rc := GameState.repair_cost()
+		var rep := UiKit.button("Réparer l'équipement (usure %d %%)   %d or" % [int(100.0 - GameState.average_durability()), rc] if rc > 0 else "Équipement en parfait état", func():
+			if GameState.repair_all():
+				Events.notify("Équipement réparé", Color(0.6, 1, 0.6))
+			else:
+				Events.notify("Pas assez d'or", Color(1, 0.4, 0.4)), 54, rc > 0)
+		rep.disabled = rc <= 0
+		content.add_child(rep)
 		content.add_child(_section("Améliorer l'équipement porté"))
 		var list := UiKit.vbox(8)
 		for slot in GameData.SLOTS:
@@ -1134,13 +1189,17 @@ func _open_portal() -> void:
 	_open(f[0])
 
 
-func show_death() -> void:
-	var f := _frame("Vous êtes tombé", Vector2(600, 340), false)
+func show_death(penalty: Dictionary = {}) -> void:
+	var f := _frame("Vous êtes tombé", Vector2(640, 380), false)
 	var content: VBoxContainer = f[1]
-	var l := UiKit.label("Vous gardez l'or et les objets ramassés.", 22)
+	var txt := "Vous perdez %d or. Votre équipement s'use (-%d %%)." % [int(penalty.get("gold", 0)), int(GameData.DEATH_WEAR)]
+	if int(penalty.get("broken", 0)) > 0:
+		txt += "\n%d objet(s) cassé(s) : faites-les réparer à la forge." % int(penalty["broken"])
+	var l := UiKit.label(txt, 22)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(l)
-	content.add_child(UiKit.button("Retour en ville", func():
+	content.add_child(UiKit.button("Retour à %s" % GameData.zone_def(GameData.CAPITAL)["name"], func():
 		close_panel()
 		go_town.emit(), 64, true))
 	screen_fx.do_flash(Color(0.6, 0.0, 0.0, 0.5))

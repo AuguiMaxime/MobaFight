@@ -270,6 +270,54 @@ func buy_potion() -> bool:
 	return true
 
 
+# ---------------------------------------------------------------- Mort & usure
+## Pénalité de mort : perte d'une part de l'or et usure de l'équipement porté.
+func apply_death_penalty() -> Dictionary:
+	var lost := int(gold * GameData.DEATH_GOLD_LOSS)
+	gold -= lost
+	var broken := 0
+	for slot in equipment:
+		var it: Dictionary = equipment[slot]
+		var before := float(it.get("dur", 100.0))
+		it["dur"] = maxf(0.0, before - GameData.DEATH_WEAR)
+		if before > 0.0 and it["dur"] <= 0.0:
+			broken += 1
+	save_game()
+	Events.gold_changed.emit()
+	Events.player_stats_changed.emit()
+	return {"gold": lost, "broken": broken}
+
+
+func repair_cost() -> int:
+	var c := 0.0
+	for slot in equipment:
+		var it: Dictionary = equipment[slot]
+		c += (100.0 - float(it.get("dur", 100.0))) * float(it["ilvl"]) * GameData.REPAIR_COST_PER_POINT
+	return int(ceil(c))
+
+
+func average_durability() -> float:
+	if equipment.is_empty():
+		return 100.0
+	var t := 0.0
+	for slot in equipment:
+		t += float(equipment[slot].get("dur", 100.0))
+	return t / equipment.size()
+
+
+func repair_all() -> bool:
+	var c := repair_cost()
+	if c <= 0 or gold < c:
+		return false
+	gold -= c
+	for slot in equipment:
+		equipment[slot]["dur"] = 100.0
+	save_game()
+	Events.gold_changed.emit()
+	Events.player_stats_changed.emit()
+	return true
+
+
 func new_item_id() -> int:
 	next_item_id += 1
 	return next_item_id

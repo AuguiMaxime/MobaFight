@@ -16,6 +16,9 @@ var _target: Actor
 var _think := 0.0
 var _attack_serial := 0
 var _poise := 0.0               # élites : encaissent un peu avant de tituber
+var home := Vector3.INF         # monde ouvert : camp d'origine
+var leash := 0.0                # distance max au camp avant de rentrer
+var _returning := false
 
 
 func setup(p_kind: String, p_level: int, difficulty: int, elite := false) -> void:
@@ -88,10 +91,28 @@ func _physics_process(delta: float) -> void:
 		return
 	_attack_cd = maxf(0.0, _attack_cd - delta)
 	_think -= delta
-	if _think <= 0.0:
+	if _think <= 0.0 and not _returning:
 		_think = 0.25
 		_acquire_target()
 	var desired := Vector3.ZERO
+	if home != Vector3.INF and leash > 0.0:
+		var hd := Combat.flat_dist(global_position, home)
+		if not _returning and hd > leash:
+			# Trop loin du camp : abandonne et rentre en se soignant (façon MMO).
+			_returning = true
+			aggro = false
+			_target = null
+		if _returning:
+			if hd < 2.5:
+				_returning = false
+				heal(max_hp)
+			else:
+				var to_home := home - global_position
+				to_home.y = 0
+				face_dir(to_home)
+				apply_movement(to_home.normalized() * move_speed * 1.3 if can_move() else Vector3.ZERO, delta)
+				update_locomotion_anim(true)
+				return
 	if _target and is_instance_valid(_target) and _target.alive and can_act():
 		desired = ai_move(delta)
 	apply_movement(desired if can_move() else Vector3.ZERO, delta)
@@ -167,6 +188,8 @@ func _start_attack() -> void:
 
 
 func on_damaged(_amount: float, source: Actor) -> void:
+	if _returning:
+		return
 	if not aggro:
 		aggro = true
 		if source:

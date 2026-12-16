@@ -5,6 +5,7 @@ extends Node
 const HERO_DIR := "res://assets/kaykit/heroes/"
 const SKELETON_DIR := "res://assets/kaykit/skeletons/"
 const DUNGEON_DIR := "res://assets/kaykit/dungeon/"
+const HEX_DIR := "res://assets/kaykit/hexagon/"
 
 const MAX_LEVEL := 30
 const INVENTORY_SIZE := 40
@@ -249,6 +250,29 @@ const DIFFICULTIES := [
 # --------------------------------------------------------------------------
 # Objets
 # --------------------------------------------------------------------------
+# --------------------------------------------------------------------------
+# Monde ouvert (façon Albion) : zones reliées par des routes, danger selon le niveau.
+#  links : direction de la sortie -> zone voisine (la zone voisine a la sortie inverse)
+const CAPITAL := "capital"
+const ZONES := {
+	"capital": {"name": "Braiseval", "kind": "town", "level": 1, "max_level": 1,
+		"links": {"west": "bois_cendres"}},
+	"bois_cendres": {"name": "Bois des Cendres", "kind": "wild", "level": 1, "max_level": 6, "seed": 1101,
+		"links": {"east": "capital", "north": "marches_braise"}, "camps": 7, "chests": 4, "elite_chance": 0.15,
+		"enemies": {"minion": 45.0, "warrior": 25.0, "rogue": 20.0, "mage": 10.0},
+		"ground": [Color(0.34, 0.31, 0.17), Color(0.44, 0.33, 0.17), Color(0.28, 0.23, 0.16)],
+		"tree_tint": Color(0.95, 0.5, 0.14), "dungeon": "Crypte du Roi squelette"},
+	"marches_braise": {"name": "Marches de Braise", "kind": "wild", "level": 6, "max_level": 12, "seed": 2203,
+		"links": {"south": "bois_cendres"}, "camps": 9, "chests": 5, "elite_chance": 0.3,
+		"enemies": {"minion": 25.0, "warrior": 30.0, "rogue": 25.0, "mage": 20.0},
+		"ground": [Color(0.3, 0.22, 0.16), Color(0.38, 0.2, 0.13), Color(0.22, 0.17, 0.14)],
+		"tree_tint": Color(0.78, 0.2, 0.1), "dungeon": "Crypte du Roi squelette"},
+}
+const OPPOSITE_DIR := {"north": "south", "south": "north", "east": "west", "west": "east"}
+const DEATH_GOLD_LOSS := 0.1     # 10 % de l'or porté
+const DEATH_WEAR := 12.0         # points d'usure par mort (sur 100)
+const REPAIR_COST_PER_POINT := 0.25  # or par point d'usure et par niveau d'objet
+
 const SLOTS := ["weapon", "helm", "chest", "gloves", "boots", "ring", "amulet"]
 const SLOT_NAMES := {"weapon": "Arme", "helm": "Casque", "chest": "Torse", "gloves": "Gants",
 	"boots": "Bottes", "ring": "Anneau", "amulet": "Amulette"}
@@ -370,6 +394,24 @@ const COMMON_POINT_EVERY := 5   # v1 : 1 point commun tous les 5 niveaux
 const POTION_PRICE := 25
 const POTION_MAX := 10
 const POTION_HEAL := 0.4
+
+
+func zone_def(zone_id: String) -> Dictionary:
+	return ZONES.get(zone_id, ZONES[CAPITAL])
+
+
+## Danger d'une zone pour un niveau de joueur : vert (facile), jaune (adapté), rouge (dangereux).
+func zone_danger(zone_id: String, player_level: int) -> Dictionary:
+	var z := zone_def(zone_id)
+	if z["kind"] == "town":
+		return {"name": "Zone sûre", "color": Color(0.45, 0.75, 1.0)}
+	var lo: int = z["level"]
+	var hi: int = z["max_level"]
+	if player_level >= int((lo + hi) / 2.0 + 0.5):
+		return {"name": "Facile", "color": Color(0.45, 0.95, 0.4)}
+	if player_level >= lo - 1:
+		return {"name": "Adapté", "color": Color(1.0, 0.85, 0.25)}
+	return {"name": "Dangereux", "color": Color(1.0, 0.3, 0.22)}
 
 
 func xp_for_level(level: int) -> int:

@@ -3,6 +3,7 @@ extends Node3D
 ## Ville (hub) : marchand, forgeron, coffre, portail des donjons, mannequin d'entraînement.
 
 signal station_entered(kind: String)
+signal travel_requested(zone_id: String)
 
 const SIZE := 7   # dalles de 4 m
 var player_start := Vector3(0, 0.5, 6)
@@ -14,6 +15,16 @@ var stations := {
 }
 var _inside := {}
 var _body: StaticBody3D
+var arrive_from := ""
+var gate_pos := Vector3(-17.5, 0, 0)     # sortie ouest vers le Bois des Cendres
+var gate_zone := "bois_cendres"
+var _gate_armed := false
+# Maisons de la capitale, hors de l'enceinte du hub.
+const HOUSES := [["building_castle_red.gltf", Vector3(0, 0, -30), 3.2, 0.0], ["building_tavern_red.gltf", Vector3(-19, 0, -21), 4.2, 0.6],
+	["building_market_red.gltf", Vector3(18, 0, -21), 4.2, -0.5], ["building_church_red.gltf", Vector3(-27, 0, -9), 4.0, 1.2],
+	["building_home_A_red.gltf", Vector3(25, 0, -6), 4.6, -1.3], ["building_home_B_red.gltf", Vector3(-25, 0, 10), 4.6, 1.6],
+	["building_windmill_red.gltf", Vector3(26, 0, 12), 4.0, -1.8], ["building_blacksmith_red.gltf", Vector3(10, 0, -27), 4.0, 0.2],
+	["building_home_A_red.gltf", Vector3(-10, 0, -27), 4.6, 0.1], ["building_well_red.gltf", Vector3(-20, 0, 18), 4.0, 0.0]]
 
 
 func _ready() -> void:
@@ -52,7 +63,8 @@ func _ready() -> void:
 	for i in range(-3, 4):
 		var t := i * 4.0
 		_deco("fence.gltf", Vector3(t, 0, -lim), 0.0)
-		_deco("fence.gltf", Vector3(-lim, 0, t), PI * 0.5)
+		if i != 0:
+			_deco("fence.gltf", Vector3(-lim, 0, t), PI * 0.5)
 		_deco("fence.gltf", Vector3(lim, 0, t), PI * 0.5)
 		if absi(i) >= 1:
 			var low := _deco("fence.gltf", Vector3(t, 0, lim), 0.0)
@@ -61,7 +73,10 @@ func _ready() -> void:
 	for c in [Vector3(-lim, 0, -lim), Vector3(lim, 0, -lim), Vector3(-lim, 0, lim), Vector3(lim, 0, lim)]:
 		_deco("fence_pillar.gltf", c, 0.0)
 	for side in [[Vector3(0, 2, -lim - 0.6), Vector3(40, 4, 1)], [Vector3(0, 2, lim + 0.6), Vector3(40, 4, 1)],
-			[Vector3(-lim - 0.6, 2, 0), Vector3(1, 4, 40)], [Vector3(lim + 0.6, 2, 0), Vector3(1, 4, 40)]]:
+			[Vector3(-lim - 0.6, 2, -11.25), Vector3(1, 4, 17.5)], [Vector3(-lim - 0.6, 2, 11.25), Vector3(1, 4, 17.5)],
+			[Vector3(-lim - 4.0, 2, -2.6), Vector3(7, 4, 0.6)], [Vector3(-lim - 4.0, 2, 2.6), Vector3(7, 4, 0.6)],
+			[Vector3(-lim - 7.6, 2, 0), Vector3(0.6, 4, 6)],
+			[Vector3(lim + 0.6, 2, 0), Vector3(1, 4, 40)]]:
 		var cs := CollisionShape3D.new()
 		var b := BoxShape3D.new()
 		b.size = side[1]
@@ -71,12 +86,27 @@ func _ready() -> void:
 	# Forêt d'automne tout autour.
 	var trees := ["tree_pine_orange_large.gltf", "tree_pine_orange_medium.gltf", "tree_pine_yellow_large.gltf",
 		"tree_pine_orange_medium.gltf", "tree_dead_large.gltf"]
+	for h in HOUSES:
+		var hn := ModelUtil.instance(GameData.HEX_DIR + String(h[0]))
+		if hn:
+			hn.position = h[1]
+			hn.scale = Vector3.ONE * float(h[2])
+			hn.rotation.y = h[3]
+			add_child(hn)
 	for i in 70:
 		var a := rng.randf() * TAU
 		var r := rng.randf_range(18.0, 27.0)
 		var pos := Vector3(cos(a) * r, 0, sin(a) * r)
 		if pos.z > 16.0 and absf(pos.x) < 10.0:
 			continue   # garder la vue dégagée côté caméra
+		if pos.x < -12.0 and absf(pos.z) < 6.0:
+			continue   # route de la sortie ouest
+		var near_house := false
+		for h in HOUSES:
+			if Combat.flat_dist(pos, h[1]) < 6.5:
+				near_house = true
+		if near_house:
+			continue
 		var tr := _deco(trees[rng.randi() % trees.size()], pos, rng.randf() * TAU)
 		if tr:
 			tr.scale = Vector3.ONE * rng.randf_range(0.85, 1.3)
@@ -160,6 +190,37 @@ func _ready() -> void:
 		add_child(ring)
 		stations[k]["trigger"] = stations[k]["pos"] + Vector3(0, 0, 2.2)
 
+	# Sortie ouest vers le monde ouvert
+	var garch := _deco("arch_gate.gltf", Vector3(-lim - 0.2, 0, 0), PI * 0.5)
+	if garch:
+		garch.scale = Vector3.ONE * 1.1
+	for i in 4:
+		var path := Props.model("path_A.gltf" if i % 2 == 0 else "path_B.gltf")
+		if path:
+			path.position = Vector3(-lim + 1.5 - i * 1.9, 0.01, rng.randf_range(-0.6, 0.6))
+			path.rotation.y = rng.randf() * TAU
+			add_child(path)
+	var dg := GameData.zone_danger(gate_zone, GameState.level)
+	var tz := GameData.zone_def(gate_zone)
+	var gd := Fx.disc(2.2, dg["color"], 0.35)
+	gd.position = gate_pos + Vector3(0, 0.07, 0)
+	add_child(gd)
+	for txt in [["→ " + String(tz["name"]), 52, 4.0, dg["color"]],
+			["Niv. %d-%d · %s" % [int(tz["level"]), int(tz["max_level"]), dg["name"]], 36, 3.3, Color(dg["color"]).lerp(Color(1, 0.95, 0.85), 0.4)]]:
+		var gl := Label3D.new()
+		gl.font = UiKit.title_bold
+		gl.text = txt[0]
+		gl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		gl.font_size = txt[1]
+		gl.outline_size = 12
+		gl.pixel_size = 0.008
+		gl.modulate = txt[3]
+		gl.position = Vector3(-lim - 1.0, txt[2], 0)
+		add_child(gl)
+	if arrive_from == gate_zone:
+		player_start = Vector3(-lim + 3.0, 0.5, 0)
+	get_tree().create_timer(1.0, false).timeout.connect(func(): _gate_armed = true)
+
 	# Mannequin d'entraînement
 	var dummy := Enemy.new()
 	dummy.setup("warrior", 1, 0)
@@ -241,6 +302,10 @@ func _process(_delta: float) -> void:
 	if players.is_empty():
 		return
 	var p: Node3D = players[0]
+	if _gate_armed and Combat.flat_dist(p.global_position, gate_pos) < 2.0:
+		_gate_armed = false
+		travel_requested.emit(gate_zone)
+		return
 	for k in stations:
 		var near := Combat.flat_dist(p.global_position, stations[k]["trigger"]) < 1.6
 		if near and not _inside.get(k, false):

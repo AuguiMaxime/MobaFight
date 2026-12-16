@@ -30,7 +30,7 @@ static func random_item(ilvl: int, loot_mult: float = 1.0, min_rarity: int = 0) 
 static func create_item(ilvl: int, rarity: int, slot: String) -> Dictionary:
 	ilvl = maxi(ilvl, 1)
 	var item := {"uid": GameState.new_item_id(), "slot": slot, "rarity": rarity, "ilvl": ilvl, "upgrade": 0,
-		"base": {}, "affixes": []}
+		"base": {}, "affixes": [], "dur": 100.0}
 	# Base
 	var base_def: Dictionary = GameData.SLOT_BASE_STATS[slot]
 	for stat in base_def:
@@ -67,6 +67,8 @@ static func _make_name(slot: String, rarity: int) -> String:
 static func item_stats(item: Dictionary) -> Dictionary:
 	var out := {}
 	var mult := 1.0 + GameData.UPGRADE_BONUS * float(item.get("upgrade", 0))
+	if float(item.get("dur", 100.0)) <= 0.0:
+		mult = 0.0   # objet cassé : plus aucune stat tant qu'il n'est pas réparé
 	var base: Dictionary = item.get("base", {})
 	for k in base:
 		out[k] = out.get(k, 0.0) + float(base[k]) * mult
@@ -127,6 +129,7 @@ static func sanitize(raw) -> Dictionary:
 	d["rarity"] = clampi(int(d.get("rarity", 0)), 0, GameData.RARITIES.size() - 1)
 	d["ilvl"] = int(d.get("ilvl", 1))
 	d["upgrade"] = int(d.get("upgrade", 0))
+	d["dur"] = clampf(float(d.get("dur", 100.0)), 0.0, 100.0)
 	if not d.has("base"):
 		d["base"] = {}
 	if not d.has("affixes"):

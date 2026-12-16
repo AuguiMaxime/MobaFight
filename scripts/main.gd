@@ -9,6 +9,8 @@ var class_select: ClassSelect
 var sun: DirectionalLight3D
 var env: Environment
 var _dungeon_difficulty := 0
+var current_zone := GameData.CAPITAL   # zone du monde ouvert où se trouve le joueur
+var _dungeon_from := ""                # zone d'où l'on est entré dans le donjon
 
 
 func _ready() -> void:
@@ -71,15 +73,30 @@ func _show_class_select() -> void:
 		go_town())
 
 
-func go_town() -> void:
-	_load_world.call_deferred("town", 0)
+func go_town(from := "") -> void:
+	current_zone = GameData.CAPITAL
+	_load_world.call_deferred("town", 0, from)
+
+
+## Voyage vers une zone du monde ouvert (ou la capitale).
+func go_zone(zone_id: String, from := "") -> void:
+	if GameData.zone_def(zone_id)["kind"] == "town":
+		go_town(from)
+		return
+	current_zone = zone_id
+	_load_world.call_deferred("zone", 0, from)
 
 
 func go_dungeon(difficulty: int) -> void:
-	_load_world.call_deferred("dungeon", difficulty)
+	_dungeon_from = current_zone
+	_load_world.call_deferred("dungeon", difficulty, "")
 
 
-func _load_world(kind: String, difficulty: int) -> void:
+func _travel(zone_id: String) -> void:
+	go_zone(zone_id, current_zone)
+
+
+func _load_world(kind: String, difficulty: int, from := "") -> void:
 	hud.close_panel()
 	get_tree().paused = false
 	if current_world:
@@ -89,9 +106,11 @@ func _load_world(kind: String, difficulty: int) -> void:
 	var start := Vector3.ZERO
 	if kind == "town":
 		var t := Town.new()
+		t.arrive_from = from
 		current_world = t
 		add_child(t)
 		t.station_entered.connect(hud.open_station)
+		t.travel_requested.connect(_travel)
 		start = t.player_start
 		if GameState.potions < 3:
 			GameState.potions = 3
@@ -103,6 +122,21 @@ func _load_world(kind: String, difficulty: int) -> void:
 		env.background_color = Color(0.09, 0.05, 0.06)
 		env.fog_light_color = Color(0.35, 0.18, 0.12)
 		env.fog_density = 0.008
+	elif kind == "zone":
+		var r := Region.new(current_zone, from)
+		current_world = r
+		add_child(r)
+		r.station_entered.connect(hud.open_station)
+		r.travel_requested.connect(_travel)
+		start = r.player_start
+		sun.light_energy = 0.75
+		sun.light_color = Color(1.0, 0.72, 0.5)
+		sun.rotation_degrees = Vector3(-45, -40, 0)
+		env.ambient_light_color = Color(0.6, 0.5, 0.6)
+		env.ambient_light_energy = 0.4
+		env.background_color = Color(0.12, 0.07, 0.06)
+		env.fog_light_color = Color(0.4, 0.22, 0.14)
+		env.fog_density = 0.006
 	else:
 		_dungeon_difficulty = difficulty
 		var d := Dungeon.new(randi(), difficulty)
@@ -129,19 +163,28 @@ func _load_world(kind: String, difficulty: int) -> void:
 	pl.omni_range = 9.0
 	pl.position = Vector3(0, 3.5, 0)
 	player.add_child(pl)
-	if kind == "town":
+	if kind != "dungeon":
 		pl.light_energy = 0.6
 	cam.target = player
 	cam.snap()
 	hud.set_player(player, kind == "town")
 	if current_world is Dungeon:
 		hud.set_dungeon((current_world as Dungeon).gen)
+	else:
+		hud.set_zone(current_zone, current_world as Region)
+		var z := GameData.zone_def(current_zone)
+		var dg := GameData.zone_danger(current_zone, GameState.level)
+		if from != "" and from != "dungeon":
+			hud.show_banner(String(z["name"]).to_upper(), dg["color"])
+		if z["kind"] != "town":
+			Events.notify("%s · Niv. %d-%d · %s" % [z["name"], int(z["level"]), int(z["max_level"]), dg["name"]], dg["color"])
 	GameState.save_game()
 
 
 func _on_player_died() -> void:
+	var penalty := GameState.apply_death_penalty()
 	var t := get_tree().create_timer(1.5)
-	t.timeout.connect(hud.show_death)
+	t.timeout.connect(func(): hud.show_death(penalty))
 
 
 func _on_dungeon_exit() -> void:
@@ -153,7 +196,11 @@ func _on_dungeon_exit() -> void:
 		GameState.max_difficulty += 1
 		Events.notify("Difficulté %s débloquée !" % GameData.DIFFICULTIES[GameState.max_difficulty]["name"], Color(1, 0.6, 0.2))
 	Events.notify("Donjon terminé ! +%d or" % bonus, Color(1, 0.85, 0.3))
-	go_town()
+	# Retour à l'entrée du donjon dans le monde ouvert (ou en ville si on venait de là).
+	if _dungeon_from != "" and _dungeon_from != GameData.CAPITAL:
+		go_zone(_dungeon_from, "dungeon")
+	else:
+		go_town()
 
 
 func _on_new_character() -> void:

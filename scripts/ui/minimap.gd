@@ -3,6 +3,8 @@ extends Control
 ## Mini-carte du donjon : salles visitées, couloirs, boss, joueur.
 
 var gen: DungeonGenerator
+var region: Region
+const REGION_SCALE := 1.25   # pixels par mètre en monde ouvert
 var player: Node3D
 var visited := {}
 var boss_alive := true
@@ -36,6 +38,9 @@ func _map(p: Vector3) -> Vector2:
 func _draw() -> void:
 	var r := Rect2(Vector2.ZERO, size)
 	draw_rect(r, Color(0.05, 0.03, 0.02, 0.72))
+	if is_instance_valid(region):
+		_draw_region(r)
+		return
 	if gen == null:
 		return
 	var off := size * 0.5 - Vector2(2.5, 2.5) * CELL
@@ -65,6 +70,50 @@ func _draw() -> void:
 			Icons.draw(self, "skull", rr.get_center(), 7.0, Color(1, 0.35, 0.2))
 		elif room == gen.treasure_room:
 			Icons.draw(self, "coin", rr.get_center(), 6.0, Color(1, 0.85, 0.3))
+	if is_instance_valid(player):
+		var pp := size * 0.5
+		var fwd := Vector2(sin(player.rotation.y), cos(player.rotation.y))
+		var n := Vector2(-fwd.y, fwd.x)
+		draw_colored_polygon(PackedVector2Array([pp + fwd * 7, pp - fwd * 4 + n * 4.5, pp - fwd * 4 - n * 4.5]), Color(1, 0.9, 0.4))
+	draw_rect(r, Color(0.85, 0.6, 0.25, 0.9), false, 2.0)
+
+
+func _draw_region(r: Rect2) -> void:
+	var center := Vector3.ZERO
+	if is_instance_valid(player):
+		center = player.global_position
+	var to_map := func(p: Vector3) -> Vector2:
+		return size * 0.5 + Vector2(p.x - center.x, p.z - center.z) * REGION_SCALE
+	var h := Region.HALF
+	var tl: Vector2 = to_map.call(Vector3(-h, 0, -h))
+	draw_rect(Rect2(tl, Vector2(h * 2.0, h * 2.0) * REGION_SCALE), Color(0.22, 0.15, 0.08, 0.6))
+	for s in region.roads:
+		draw_line(to_map.call(s[0]), to_map.call(s[1]), Color(0.85, 0.68, 0.42, 0.9), maxf(2.0, float(s[2]) * REGION_SCALE * 0.6))
+	for dir in region.gates:
+		var g: Dictionary = region.gates[dir]
+		var dg := GameData.zone_danger(g["zone"], GameState.level)
+		var gp: Vector2 = to_map.call(g["pos"])
+		gp = gp.clamp(Vector2(6, 6), size - Vector2(6, 6))
+		draw_circle(gp, 5.5, Color(0.05, 0.03, 0.02))
+		draw_circle(gp, 4.0, dg["color"])
+	if region.dungeon_pos != Vector3.INF:
+		var dp: Vector2 = to_map.call(region.dungeon_pos)
+		if r.grow(-4).has_point(dp):
+			Icons.draw(self, "spiral", dp, 7.0, Color(0.8, 0.5, 1.0))
+	for c in region.camps:
+		var cp: Vector2 = to_map.call(c["pos"])
+		if not r.grow(-4).has_point(cp):
+			continue
+		if region.camp_alive(c):
+			Icons.draw(self, "skull", cp, 5.5, Color(1, 0.35, 0.2))
+		else:
+			draw_circle(cp, 2.5, Color(0.5, 0.45, 0.4, 0.8))
+	for c in region.chests:
+		if c["opened"]:
+			continue
+		var kp: Vector2 = to_map.call(c["pos"])
+		if r.grow(-4).has_point(kp) and Combat.flat_dist(center, c["pos"]) < 30.0:
+			Icons.draw(self, "coin", kp, 4.5, Color(1, 0.85, 0.3))
 	if is_instance_valid(player):
 		var pp := size * 0.5
 		var fwd := Vector2(sin(player.rotation.y), cos(player.rotation.y))
