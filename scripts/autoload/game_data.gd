@@ -243,6 +243,15 @@ const ENEMIES := {
 	"ember_warden": {"name": "Gardienne de Braise", "model": "Skeleton_Rogue.glb", "weapon": "Skeleton_Blade.gltf",
 		"hp": 800.0, "dmg": 18.0, "speed": 4.4, "range": 3.0, "interval": 1.7, "xp": 200, "scale": 2.0,
 		"tint": Color(1.0, 0.35, 0.25), "boss": true},
+	"bone_colossus": {"name": "Colosse d'os", "model": "Skeleton_Minion.glb", "weapon": "Skeleton_Axe.gltf",
+		"hp": 900.0, "dmg": 15.0, "speed": 3.2, "range": 3.4, "interval": 2.2, "xp": 180, "scale": 2.5,
+		"tint": Color(0.95, 0.9, 0.75), "boss": true},
+	"grave_witch": {"name": "Sorcière des Tombes", "model": "Skeleton_Mage.glb", "weapon": "Skeleton_Staff.gltf",
+		"hp": 650.0, "dmg": 19.0, "speed": 4.0, "range": 3.0, "interval": 1.8, "xp": 190, "scale": 2.1,
+		"tint": Color(0.7, 0.45, 1.0), "boss": true},
+	"iron_reaver": {"name": "Faucheur de Fer", "model": "Skeleton_Warrior.glb", "weapon": "Skeleton_Axe.gltf",
+		"offhand": "Skeleton_Shield_Small_A.gltf", "hp": 850.0, "dmg": 17.0, "speed": 3.8, "range": 3.2,
+		"interval": 1.9, "xp": 200, "scale": 2.1, "tint": Color(0.6, 0.75, 0.95), "boss": true},
 	"skeleton_king": {"name": "Roi squelette", "model": "Skeleton_Warrior.glb", "weapon": "Skeleton_Axe.gltf",
 		"hp": 950.0, "dmg": 20.0, "speed": 3.8, "range": 3.4, "interval": 2.0, "xp": 220, "scale": 2.2,
 		"tint": Color(1.0, 0.85, 0.6), "boss": true},
@@ -261,24 +270,39 @@ const DIFFICULTIES := [
 # Monde ouvert (façon Albion) : zones reliées par des routes, danger selon le niveau.
 #  links : direction de la sortie -> zone voisine (la zone voisine a la sortie inverse)
 const CAPITAL := "capital"
-const ZONES := {
-	"capital": {"name": "Braiseval", "kind": "town", "level": 1, "max_level": 1,
-		"links": {"west": "bois_cendres"}},
-	"bois_cendres": {"name": "Bois des Cendres", "kind": "wild", "level": 1, "max_level": 6, "seed": 1101,
-		"links": {"east": "capital", "north": "marches_braise"}, "camps": 7, "chests": 4, "elite_chance": 0.15,
-		"enemies": {"minion": 45.0, "warrior": 25.0, "rogue": 20.0, "mage": 10.0},
-		"ground": [Color(0.34, 0.31, 0.17), Color(0.44, 0.33, 0.17), Color(0.28, 0.23, 0.16)],
-		"tree_tint": Color(0.95, 0.5, 0.14), "dungeon": "Crypte du Roi squelette",
-		"outpost": "Avant-poste de la Clairière", "resources": {"wood": 6, "ore": 3, "herb": 4},
-		"world_boss": "ash_lord"},
-	"marches_braise": {"name": "Marches de Braise", "kind": "wild", "level": 6, "max_level": 12, "seed": 2203,
-		"links": {"south": "bois_cendres"}, "camps": 9, "chests": 5, "elite_chance": 0.3,
-		"enemies": {"minion": 25.0, "warrior": 30.0, "rogue": 25.0, "mage": 20.0},
-		"ground": [Color(0.3, 0.22, 0.16), Color(0.38, 0.2, 0.13), Color(0.22, 0.17, 0.14)],
-		"tree_tint": Color(0.78, 0.2, 0.1), "dungeon": "Crypte du Roi squelette",
-		"outpost": "Avant-poste du Col ardent", "resources": {"wood": 3, "ore": 6, "herb": 4},
-		"world_boss": "ember_warden"},
+# Carte du monde : une grille de zones ; les zones voisines sont reliées automatiquement.
+# [id, nom, case (x vers l'est, y vers le sud), niv. min, niv. max, biome, avant-poste, donjon ?, boss du monde]
+const WORLD := [
+	["bois_cendres", "Bois des Cendres", Vector2i(-1, 0), 1, 6, "autumn", "Avant-poste de la Clairière", true, "ash_lord"],
+	["prairies_ambre", "Prairies d'Ambre", Vector2i(1, 0), 1, 5, "meadow", "Avant-poste du Moulin", false, "bone_colossus"],
+	["marais_brumes", "Marais des Brumes", Vector2i(0, 1), 3, 8, "swamp", "Avant-poste des Pilotis", true, "grave_witch"],
+	["collines_rouillees", "Collines Rouillées", Vector2i(0, -1), 5, 10, "rocky", "Avant-poste de la Mine", false, "iron_reaver"],
+	["marches_braise", "Marches de Braise", Vector2i(-1, -1), 6, 12, "ember", "Avant-poste du Col ardent", true, "ember_warden"],
+	["gorges_fer", "Gorges de Fer", Vector2i(1, -1), 9, 14, "rocky", "Avant-poste du Pont suspendu", true, "iron_reaver"],
+	["foret_petrifiee", "Forêt Pétrifiée", Vector2i(-2, -1), 10, 15, "petrified", "Avant-poste des Sentinelles", false, "grave_witch"],
+	["rives_noires", "Rives Noires", Vector2i(1, 1), 12, 17, "swamp", "Avant-poste du Phare", true, "bone_colossus"],
+	["plateau_ossements", "Plateau des Ossements", Vector2i(-1, -2), 14, 19, "bone", "Avant-poste de l'Ossuaire", true, "bone_colossus"],
+	["desert_cendre", "Désert de Cendre", Vector2i(2, 0), 16, 21, "ash", "Avant-poste de l'Oasis", false, "ember_warden"],
+	["cimes_grises", "Cimes Grises", Vector2i(0, -2), 20, 25, "frost", "Avant-poste du Glacier", true, "iron_reaver"],
+	["faille_volcan", "Faille du Volcan", Vector2i(-2, -2), 25, 30, "volcano", "Avant-poste de la Forge noire", true, "ash_lord"],
+]
+const CAPITAL_GRID := Vector2i(0, 0)
+const CAPITAL_BLOCKED := ["north"]   # le château ferme la capitale au nord
+const BIOMES := {
+	"autumn": {"ground": [Color(0.34, 0.31, 0.17), Color(0.44, 0.33, 0.17), Color(0.28, 0.23, 0.16)], "tree_tint": Color(0.95, 0.5, 0.14), "density": 1.0, "dead": 0.1},
+	"meadow": {"ground": [Color(0.36, 0.38, 0.18), Color(0.46, 0.42, 0.2), Color(0.32, 0.3, 0.17)], "tree_tint": Color(0.9, 0.68, 0.18), "density": 0.55, "dead": 0.05},
+	"swamp": {"ground": [Color(0.2, 0.24, 0.18), Color(0.26, 0.28, 0.2), Color(0.15, 0.17, 0.14)], "tree_tint": Color(0.45, 0.55, 0.25), "density": 0.9, "dead": 0.35},
+	"rocky": {"ground": [Color(0.36, 0.33, 0.3), Color(0.42, 0.38, 0.32), Color(0.28, 0.26, 0.24)], "tree_tint": Color(0.75, 0.45, 0.2), "density": 0.45, "dead": 0.2, "rocks": 0.35},
+	"ember": {"ground": [Color(0.3, 0.22, 0.16), Color(0.38, 0.2, 0.13), Color(0.22, 0.17, 0.14)], "tree_tint": Color(0.78, 0.2, 0.1), "density": 0.85, "dead": 0.25},
+	"petrified": {"ground": [Color(0.38, 0.34, 0.36), Color(0.46, 0.4, 0.42), Color(0.3, 0.27, 0.3)], "tree_tint": Color(0.62, 0.55, 0.6), "density": 0.8, "dead": 0.3, "rocks": 0.15},
+	"bone": {"ground": [Color(0.4, 0.36, 0.3), Color(0.5, 0.45, 0.36), Color(0.3, 0.27, 0.22)], "tree_tint": Color(0.75, 0.7, 0.55), "density": 0.4, "dead": 0.5, "bones": true},
+	"ash": {"ground": [Color(0.5, 0.42, 0.3), Color(0.58, 0.48, 0.32), Color(0.42, 0.34, 0.26)], "tree_tint": Color(0.6, 0.5, 0.3), "density": 0.22, "dead": 0.6, "rocks": 0.3},
+	"frost": {"ground": [Color(0.5, 0.52, 0.55), Color(0.6, 0.62, 0.66), Color(0.42, 0.44, 0.48)], "tree_tint": Color(0.55, 0.72, 0.85), "density": 0.6, "dead": 0.15, "rocks": 0.2},
+	"volcano": {"ground": [Color(0.22, 0.14, 0.12), Color(0.32, 0.12, 0.08), Color(0.15, 0.1, 0.1)], "tree_tint": Color(0.6, 0.12, 0.06), "density": 0.35, "dead": 0.7, "rocks": 0.3},
 }
+var ZONES := {}
+var GRID := {}   # Vector2i -> zone id
+
 # Ressources récoltables (monde ouvert) et artisanat.
 const RESOURCES := {
 	"wood": {"name": "Bois", "icon": "log", "color": Color(0.85, 0.6, 0.35)},
@@ -420,6 +444,46 @@ const COMMON_POINT_EVERY := 5   # v1 : 1 point commun tous les 5 niveaux
 const POTION_PRICE := 25
 const POTION_MAX := 10
 const POTION_HEAL := 0.4
+
+
+func _init() -> void:
+	_build_world()
+
+
+## Construit les zones et leurs liaisons à partir de la grille WORLD.
+func _build_world() -> void:
+	ZONES = {CAPITAL: {"name": "Braiseval", "kind": "town", "level": 1, "max_level": 1, "links": {}, "grid": CAPITAL_GRID}}
+	GRID = {CAPITAL_GRID: CAPITAL}
+	for w in WORLD:
+		var b: Dictionary = BIOMES[w[5]]
+		var lvl: int = w[3]
+		var enemies := {"minion": 45.0, "warrior": 25.0, "rogue": 20.0, "mage": 10.0}
+		if lvl >= 5:
+			enemies = {"minion": 25.0, "warrior": 30.0, "rogue": 25.0, "mage": 20.0}
+		if lvl >= 14:
+			enemies = {"minion": 15.0, "warrior": 35.0, "rogue": 25.0, "mage": 25.0}
+		var z := {"name": w[1], "kind": "wild", "level": lvl, "max_level": w[4], "grid": w[2], "biome": w[5],
+			"seed": String(w[0]).hash() % 100000, "links": {}, "camps": 7 + int(lvl / 8), "chests": 4,
+			"elite_chance": 0.12 + lvl * 0.01, "enemies": enemies, "ground": b["ground"], "tree_tint": b["tree_tint"],
+			"density": b.get("density", 1.0), "dead": b.get("dead", 0.1), "rocks": b.get("rocks", 0.12),
+			"bones": b.get("bones", false), "outpost": w[6], "world_boss": w[8],
+			"resources": {"wood": 3 + int(b.get("density", 1.0) * 3), "ore": 3 + int(b.get("rocks", 0.12) * 10), "herb": 4}}
+		if w[7]:
+			z["dungeon"] = "Crypte du Roi squelette"
+		ZONES[w[0]] = z
+		GRID[w[2]] = w[0]
+	var dirs := {"north": Vector2i(0, -1), "south": Vector2i(0, 1), "east": Vector2i(1, 0), "west": Vector2i(-1, 0)}
+	for id in ZONES:
+		var g: Vector2i = ZONES[id]["grid"]
+		for d in dirs:
+			if id == CAPITAL and CAPITAL_BLOCKED.has(d):
+				continue
+			var other = GRID.get(g + dirs[d])
+			if other == null:
+				continue
+			if other == CAPITAL and CAPITAL_BLOCKED.has(OPPOSITE_DIR[d]):
+				continue
+			ZONES[id]["links"][d] = other
 
 
 func zone_def(zone_id: String) -> Dictionary:

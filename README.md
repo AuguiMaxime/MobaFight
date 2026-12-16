@@ -63,7 +63,7 @@ Ajouter une arme, un sort, une classe, un ennemi ou un talent = ajouter une entr
 godot --headless --path . res://tests/smoke_test.tscn   # les 6 classes : ville, donjon, sorts, boss, loot, panneaux
 godot --headless --path . res://tests/touch_test.tscn   # joystick, tap, glisser-viser, annulation
 godot --headless --path . res://tests/combat_test.tscn  # dash à charges, invincibilité, annulations, titube, écrasement
-godot --headless --path . res://tests/world_test.tscn   # monde ouvert : zones, camps, coffres, donjon, mort, avant-postes, téléporteurs, récolte, artisanat, boss du monde
+godot --headless --path . res://tests/world_test.tscn   # monde ouvert : 12 zones, camps, coffres, donjons, mort, avant-postes, téléporteurs, récolte, boss du monde, événements, failles, monture
 ```
 
 ## Crédits

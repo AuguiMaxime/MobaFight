@@ -122,10 +122,10 @@ func set_player(p: Player, town: bool) -> void:
 	_layout()
 
 
-func set_dungeon(gen: DungeonGenerator) -> void:
+func set_dungeon(gen: DungeonGenerator, title := "Crypte du Roi squelette") -> void:
 	minimap.gen = gen
 	minimap.region = null
-	zone_lbl.text = "Crypte du Roi squelette"
+	zone_lbl.text = title
 	zone_lbl.add_theme_color_override("font_color", UiKit.PARCHMENT)
 	zone_sub.text = "Donjon"
 	zone_sub.add_theme_color_override("font_color", UiKit.ASH)
@@ -261,7 +261,7 @@ func _build_controls() -> void:
 	var defs := [
 		["attack", Color(0.55, 0.16, 0.06)], ["s1", Color(0.25, 0.22, 0.35)], ["s2", Color(0.25, 0.22, 0.35)],
 		["s3", Color(0.25, 0.22, 0.35)], ["ult", Color(0.55, 0.3, 0.05)], ["dash", Color(0.12, 0.3, 0.28)],
-		["potion", Color(0.5, 0.06, 0.1)],
+		["potion", Color(0.5, 0.06, 0.1)], ["mount", Color(0.35, 0.18, 0.06)],
 	]
 	for d in defs:
 		var b := ActionButton.new()
@@ -273,6 +273,7 @@ func _build_controls() -> void:
 	buttons["ult"].big = true
 	buttons["dash"].icon = "dash"
 	buttons["potion"].icon = "potion"
+	buttons["mount"].icon = "wolf"
 	cancel_zone = ActionButton.new()
 	cancel_zone.icon = "back"
 	cancel_zone.text = "Annuler"
@@ -323,6 +324,7 @@ func _layout() -> void:
 	buttons["ult"].place(c + Vector2(62, -196), 43)
 	buttons["dash"].place(c + Vector2(-298, 54), 40)
 	buttons["potion"].place(c + Vector2(-300, -58), 34)
+	buttons["mount"].place(c + Vector2(-292, -150), 32)
 	cancel_zone.place(Vector2(vp.x - 340, 160), 50)
 	joy.rest = Vector2(190, vp.y - 170)
 	joy.queue_redraw()
@@ -424,6 +426,8 @@ func _button_down(id: String) -> void:
 			player.attack_held = true
 		"dash":
 			player.request_dash()
+		"mount":
+			player.request_mount()
 		"potion":
 			player.use_potion()
 
@@ -491,6 +495,12 @@ func _process(_delta: float) -> void:
 	db.cd_text = ""
 	db.corner_text = str(player.dash_charges) if Player.DASH_CHARGES > 1 else ""
 	db.queue_redraw()
+	var mb: ActionButton = buttons["mount"]
+	mb.visible = not (get_parent() and get_parent().get("current_world") is Dungeon)
+	mb.cd_ratio = player.mount_cast / Player.MOUNT_CAST if player.mount_cast > 0.0 else 0.0
+	mb.corner_text = ""
+	mb.held = player.mounted
+	mb.queue_redraw()
 	var pb: ActionButton = buttons["potion"]
 	pb.corner_text = str(GameState.potions)
 	pb.unusable = GameState.potions <= 0

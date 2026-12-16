@@ -41,6 +41,7 @@ func _setup_input() -> void:
 	_add_key("dash", [KEY_SPACE])
 	_add_key("potion", [KEY_E, KEY_5])
 	_add_key("inventory", [KEY_TAB, KEY_C])
+	_add_key("mount", [KEY_F, KEY_6])
 
 
 func notify(text: String, color: Color = Color.WHITE) -> void:

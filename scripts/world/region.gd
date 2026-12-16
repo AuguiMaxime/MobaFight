@@ -6,6 +6,7 @@ extends Node3D
 signal station_entered(kind: String)
 signal travel_requested(zone_id: String)
 signal hud_banner(text: String)
+signal rift_entered(pos: Vector3)
 
 const HALF := 70.0              # la zone fait 140 m de côté
 const ROAD_WIDTH := 3.6
@@ -31,6 +32,15 @@ var boss_pos := Vector3.INF
 var boss: Boss
 var _boss_respawn := 0.0
 var _gather_ring: MeshInstance3D
+var arrive_pos := Vector3.INF     # retour d'une faille instable
+# Événements limités et failles (portails de donjon temporaires)
+var event: Dictionary = {}        # {type, pos, time, started, wave, enemies, nodes}
+var rift: Dictionary = {}         # {pos, time, label}
+var _event_t := 40.0
+var _rift_t := 75.0
+const EVENT_LIFETIME := 150.0
+const HORDE_WAVES := 3
+const RIFT_LIFETIME := 150.0
 static var safe_zones: Array = []   # [[centre, rayon]] : les ennemis n'y attaquent pas
 const SAFE_RADIUS := 12.0
 const GATHER_TIME := 1.1
@@ -751,7 +761,7 @@ func _gather(p: Player, delta: float) -> void:
 	for n in nodes:
 		if not is_same(n, active):
 			n["progress"] = 0.0
-		if not n["ready"]:
+		if not n["ready"] and not n.get("temp", false):
 			n["respawn"] -= delta
 			if n["respawn"] <= 0.0:
 				n["ready"] = true
@@ -768,7 +778,7 @@ func _gather(p: Player, delta: float) -> void:
 	_gather_ring.scale = Vector3.ONE * lerpf(0.3, 1.8, t)
 	(_gather_ring.material_override as StandardMaterial3D).albedo_color = Color(col.r, col.g, col.b, 0.45)
 	if t >= 1.0:
-		var amount := 2 + _rng.randi() % 3 + int(zdef["level"]) / 4
+		var amount := (2 + _rng.randi() % 3 + int(zdef["level"]) / 4) * (2 if active.get("double", false) else 1)
 		GameState.add_resource(active["kind"], amount)
 		active["ready"] = false
 		active["progress"] = 0.0
@@ -873,6 +883,7 @@ func _build_forest() -> void:
 	var noise := FastNoiseLite.new()
 	noise.seed = int(zdef.get("seed", 1))
 	noise.frequency = 0.035
+	var use_pines: bool = ["autumn", "ember"].has(String(zdef.get("biome", "autumn")))
 	var cell := 6.0
 	var x := -HALF + 3.0
 	while x < HALF - 3.0:
@@ -880,18 +891,31 @@ func _build_forest() -> void:
 		while z < HALF - 3.0:
 			var p := Vector3(x + _rng.randf_range(-2.4, 2.4), 0, z + _rng.randf_range(-2.4, 2.4))
 			z += cell
-			var dense := noise.get_noise_2d(p.x, p.z) * 0.5 + 0.5
-			if _rng.randf() > dense * 1.15:
+			var dense := (noise.get_noise_2d(p.x, p.z) * 0.5 + 0.5) * float(zdef.get("density", 1.0))
+			var rock_rate: float = zdef.get("rocks", 0.12)
+			if _rng.randf() > dense * 1.15 + rock_rate * 0.5:
 				continue
 			if road_dist(p) < 3.0 or _near_poi(p, 3.5):
 				continue
+			if zdef.get("bones", false) and _rng.randf() < 0.15:
+				var bn := Props.model(["skull.gltf", "ribcage.gltf", "bone_A.gltf", "bone_B.gltf"][_rng.randi() % 4])
+				if bn:
+					bn.position = p
+					bn.rotation.y = _rng.randf() * TAU
+					bn.scale = Vector3.ONE * _rng.randf_range(1.0, 1.8)
+					add_child(bn)
 			var roll := _rng.randf()
-			if roll < 0.12:
+			if roll < 0.12 + rock_rate:
 				var f: String = small[_rng.randi() % small.size()]
 				var sc := _rng.randf_range(3.5, 5.0)
 				_batch_add(batches, f, Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3.ONE * sc), p))
 				continue
-			if roll < 0.45:
+			if _rng.randf() < float(zdef.get("dead", 0.1)):
+				var sc4 := _rng.randf_range(0.9, 1.4)
+				_batch_add(batches, "tree_dead_large.gltf", Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3.ONE * sc4), p), true)
+				_solid(p, 0.4)
+				continue
+			if roll < 0.45 and use_pines:
 				var f2: String = pines[_rng.randi() % pines.size()]
 				var sc2 := _rng.randf_range(0.9, 1.35)
 				_batch_add(batches, f2, Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3.ONE * sc2), p), true)
@@ -992,8 +1016,11 @@ func _label(text: String, size: int, color: Color) -> Label3D:
 
 
 func _pick_start() -> void:
+	if arrive_pos != Vector3.INF:
+		player_start = arrive_pos + Vector3(0, 0.5, 2.5)
+		return
 	if arrive_from == "tp" and teleport_pos != Vector3.INF:
-		player_start = teleport_pos + Vector3(0, 0.5, 3.0)
+		player_start = teleport_pos + Vector3(0, 0.5, 4.5)
 		return
 	if arrive_from == "dungeon" and dungeon_pos != Vector3.INF:
 		player_start = dungeon_pos + Vector3(0, 0.5, 3.0)
@@ -1025,7 +1052,7 @@ func _process(delta: float) -> void:
 				return
 	# Entrée du donjon
 	if dungeon_pos != Vector3.INF:
-		var near := Combat.flat_dist(pp, dungeon_pos) < 1.8
+		var near := _gate_armed and Combat.flat_dist(pp, dungeon_pos) < 1.8
 		if near and not _inside.get("portal", false):
 			station_entered.emit("portal")
 		_inside["portal"] = near
@@ -1035,7 +1062,7 @@ func _process(delta: float) -> void:
 			Events.notify("Avant-poste découvert : téléporteur activé !", Color(0.55, 0.85, 1.0))
 			hud_banner.emit(String(zdef["outpost"]).to_upper())
 		for st in [["teleport", teleport_pos], ["outpost", steward_pos]]:
-			var near2 := Combat.flat_dist(pp, st[1] + Vector3(0, 0, 2.0)) < 1.5
+			var near2 := _gate_armed and Combat.flat_dist(pp, st[1] + Vector3(0, 0, 2.0)) < 1.5
 			if near2 and not _inside.get(st[0], false):
 				station_entered.emit(st[0])
 			_inside[st[0]] = near2
@@ -1046,6 +1073,8 @@ func _process(delta: float) -> void:
 		if _boss_respawn <= 0.0 and Combat.flat_dist(pp, boss_pos) > 30.0:
 			_spawn_boss()
 			Events.notify("%s est de retour dans %s !" % [boss.display_name, zdef["name"]], Color(1, 0.45, 0.3))
+	_tick_events(delta, pp)
+	_tick_rift(delta, pp)
 	# Coffres
 	for c in chests:
 		if not c["opened"] and Combat.flat_dist(pp, c["pos"]) < 2.2:
@@ -1076,3 +1105,229 @@ func _process(delta: float) -> void:
 ## Résumé pour la mini-carte.
 func camp_alive(c: Dictionary) -> bool:
 	return not c["cleared"]
+
+
+# ------------------------------------------------------------------ Événements limités
+## Point sur une route, loin de l'avant-poste (lieu d'un événement ou d'une faille).
+func _event_spot() -> Vector3:
+	for attempt in 40:
+		var seg: Array = roads[_rng.randi() % roads.size()]
+		var p: Vector3 = (seg[0] as Vector3).lerp(seg[1], _rng.randf())
+		p += Vector3(_rng.randf_range(-5, 5), 0, _rng.randf_range(-5, 5))
+		if absf(p.x) > HALF - 10.0 or absf(p.z) > HALF - 10.0:
+			continue
+		if outpost_pos != Vector3.INF and Combat.flat_dist(p, outpost_pos) < 25.0:
+			continue
+		if not rift.is_empty() and Combat.flat_dist(p, rift["pos"]) < 15.0:
+			continue
+		return p
+	return Vector3(_rng.randf_range(-30, 30), 0, _rng.randf_range(-30, 30))
+
+
+func _tick_events(delta: float, pp: Vector3) -> void:
+	if event.is_empty():
+		_event_t -= delta
+		if _event_t <= 0.0:
+			_start_event("horde" if _rng.randf() < 0.6 else "crystals")
+		return
+	event["time"] -= delta
+	if event["type"] == "horde":
+		_tick_horde(pp)
+	if not event.is_empty() and event["time"] <= 0.0:
+		_end_event(false)
+
+
+func _start_event(kind: String) -> void:
+	var p := _event_spot()
+	event = {"type": kind, "pos": p, "time": EVENT_LIFETIME, "started": false, "wave": 0, "enemies": [], "nodes": []}
+	var root := Node3D.new()
+	root.position = p
+	add_child(root)
+	event["root"] = root
+	var col := Color(1.0, 0.3, 0.15) if kind == "horde" else Color(0.5, 0.9, 1.0)
+	# Colonne de lumière visible de loin + cercle au sol.
+	var beam := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.6
+	cm.bottom_radius = 1.0
+	cm.height = 22.0
+	beam.mesh = cm
+	beam.material_override = Fx.mat(col, true, 0.22)
+	beam.position = Vector3(0, 11, 0)
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(beam)
+	var ring := Fx.ground_quad(9.0, col, "ring", false)
+	(ring.material_override as StandardMaterial3D).albedo_color = Color(col.r, col.g, col.b, 0.5)
+	ring.position = Vector3(0, 0.06, 0)
+	root.add_child(ring)
+	var lbl := _label("Horde d'invasion" if kind == "horde" else "Pluie de cristaux", 56, col)
+	lbl.position = Vector3(0, 4.5, 0)
+	root.add_child(lbl)
+	if kind == "horde":
+		Events.notify("Événement : une horde envahit %s ! Repoussez-la pour un trésor." % zdef["name"], col)
+	else:
+		Events.notify("Événement : une pluie de cristaux tombe sur %s ! Récolte double." % zdef["name"], col)
+		for i in 6:
+			var a := TAU * i / 6.0 + _rng.randf_range(-0.3, 0.3)
+			var np := p + Vector3(cos(a), 0, sin(a)) * _rng.randf_range(2.5, 7.0)
+			var n := {"pos": np, "kind": "ore" if i % 2 == 0 else "herb", "ready": true, "respawn": 0.0, "progress": 0.0,
+				"temp": true, "double": true}
+			nodes.append(n)
+			event["nodes"].append(n)
+			var nroot := Node3D.new()
+			nroot.position = np
+			add_child(nroot)
+			n["node"] = nroot
+			var cr := MeshInstance3D.new()
+			var pm := PrismMesh.new()
+			pm.size = Vector3(0.6, 1.6, 0.6)
+			cr.mesh = pm
+			cr.material_override = Fx.mat(GameData.RESOURCES[n["kind"]]["color"], true, 0.95)
+			cr.position = Vector3(0, 0.8, 0)
+			nroot.add_child(cr)
+			Fx.falling(np, Fx.fire_orb(col, 0.6), 0.5 + i * 0.12, func(): Fx.explosion(np, 1.2, col, 0.5))
+
+
+func _tick_horde(pp: Vector3) -> void:
+	var p: Vector3 = event["pos"]
+	if not event["started"]:
+		if Combat.flat_dist(pp, p) < 12.0:
+			event["started"] = true
+			event["time"] = 100.0
+			_horde_wave()
+		return
+	var alive_n := 0
+	for e in event["enemies"]:
+		if is_instance_valid(e) and (e as Enemy).alive:
+			alive_n += 1
+	if alive_n == 0:
+		if event["wave"] >= HORDE_WAVES:
+			_end_event(true)
+		else:
+			_horde_wave()
+
+
+func _horde_wave() -> void:
+	event["wave"] += 1
+	var w: int = event["wave"]
+	var p: Vector3 = event["pos"]
+	Events.notify("Vague %d / %d" % [w, HORDE_WAVES], Color(1, 0.5, 0.3))
+	event["enemies"] = []
+	var count := 3 + w * 2
+	for i in count:
+		var a := TAU * i / count
+		var sp := p + Vector3(cos(a), 0, sin(a)) * 8.0 + Vector3(0, 0.5, 0)
+		var e := Enemy.new()
+		var lvl := int(round(lerpf(zdef["level"], zdef["max_level"], 0.6)))
+		e.setup(_pick_enemy(), lvl, 0, w == HORDE_WAVES and i == 0)
+		e.position = sp
+		e.aggro = true
+		e.home = p
+		e.leash = 26.0
+		add_child(e)
+		e.died.connect(_on_enemy_died)
+		event["enemies"].append(e)
+		Fx.ring(sp, 1.4, Color(1, 0.35, 0.15), 0.5)
+
+
+func _end_event(success: bool) -> void:
+	var p: Vector3 = event["pos"]
+	if event["type"] == "horde":
+		if success:
+			Events.notify("Horde repoussée ! Trésor obtenu.", Color(1, 0.85, 0.3))
+			var lvl := int(zdef["max_level"])
+			for i in 3:
+				LootDrop.drop_item(self, p, ItemFactory.random_item(lvl, 2.5, 1 if i > 0 else 2))
+			LootDrop.drop_gold(self, p, 30 + lvl * 10)
+			for k in GameData.RESOURCES:
+				GameState.add_resource(k, 3)
+			Fx.explosion(p, 3.0, Color(1, 0.8, 0.3), 1.0)
+		else:
+			Events.notify("La horde s'est dispersée.", Color(0.8, 0.7, 0.6))
+			for e in event["enemies"]:
+				if is_instance_valid(e) and (e as Enemy).alive:
+					(e as Enemy).queue_free()
+	else:
+		for n in event["nodes"]:
+			nodes.erase(n)
+			if is_instance_valid(n.get("node")):
+				(n["node"] as Node).queue_free()
+		Events.notify("La pluie de cristaux s'est dissipée.", Color(0.6, 0.85, 1.0))
+	if is_instance_valid(event.get("root")):
+		(event["root"] as Node).queue_free()
+	event = {}
+	_event_t = _rng.randf_range(150.0, 210.0)
+
+
+# ------------------------------------------------------------------ Failles (portails de donjon temporaires)
+func _tick_rift(delta: float, pp: Vector3) -> void:
+	if rift.is_empty():
+		_rift_t -= delta
+		if _rift_t <= 0.0:
+			if _rng.randf() < 0.7:
+				_open_rift()
+			else:
+				_rift_t = 60.0
+		return
+	rift["time"] -= delta
+	var lbl: Label3D = rift["label"]
+	if is_instance_valid(lbl):
+		var t := int(maxf(rift["time"], 0.0))
+		lbl.text = "Faille instable  %d:%02d" % [t / 60, t % 60]
+	if rift["time"] <= 0.0:
+		_close_rift()
+		Events.notify("La faille instable s'est refermée.", Color(0.8, 0.6, 1.0))
+		return
+	if _gate_armed and Combat.flat_dist(pp, rift["pos"]) < 1.8:
+		var pos: Vector3 = rift["pos"]
+		_close_rift()
+		rift_entered.emit(pos)
+
+
+func _open_rift() -> void:
+	var p := _event_spot()
+	var root := Node3D.new()
+	root.position = p
+	add_child(root)
+	var col := Color(0.85, 0.25, 1.0)
+	var d := Fx.disc(2.0, col, 0.6)
+	d.position = Vector3(0, 0.08, 0)
+	root.add_child(d)
+	var swirl := Fx.particles(Vector3.ZERO, {"one_shot": false, "attach": true, "amount": 60, "life": 1.2,
+		"speed": 2.0, "speed_min": 0.6, "tex": "soft", "color": col, "size": 0.7, "size_min": 0.25,
+		"dir": Vector3.UP, "spread": 15.0, "gravity": Vector3(0, 1.5, 0), "explosive": 0.0, "ring": 1.5, "damping": 0.3})
+	swirl.position = Vector3(0, 0.2, 0)
+	root.add_child(swirl)
+	var core := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.9
+	sm.height = 1.8
+	core.mesh = sm
+	core.material_override = Fx.mat(Color(0.6, 0.15, 0.9), true, 0.8)
+	core.position = Vector3(0, 2.0, 0)
+	root.add_child(core)
+	var tw := core.create_tween().set_loops()
+	tw.tween_property(core, "scale", Vector3.ONE * 1.25, 0.6).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(core, "scale", Vector3.ONE, 0.6).set_trans(Tween.TRANS_SINE)
+	var l := OmniLight3D.new()
+	l.light_color = col
+	l.light_energy = 3.0
+	l.omni_range = 10.0
+	l.position = Vector3(0, 2.0, 0)
+	root.add_child(l)
+	var lbl := _label("Faille instable", 52, Color(0.9, 0.6, 1.0))
+	lbl.position = Vector3(0, 4.4, 0)
+	root.add_child(lbl)
+	var sub := _label("Donjon éphémère · butin doublé", 34, Color(0.95, 0.85, 1.0))
+	sub.position = Vector3(0, 3.7, 0)
+	root.add_child(sub)
+	rift = {"pos": p, "time": RIFT_LIFETIME, "label": lbl, "root": root}
+	Fx.explosion(p, 2.5, col, 1.0)
+	Events.notify("Une faille instable s'est ouverte dans %s ! (2 min 30)" % zdef["name"], col)
+
+
+func _close_rift() -> void:
+	if is_instance_valid(rift.get("root")):
+		(rift["root"] as Node).queue_free()
+	rift = {}
+	_rift_t = _rng.randf_range(180.0, 260.0)

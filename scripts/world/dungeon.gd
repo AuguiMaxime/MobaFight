@@ -15,6 +15,14 @@ var _chest_pos := Vector3.INF
 var _chest_opened := false
 var _rng := RandomNumberGenerator.new()
 var _walls_body: StaticBody3D
+var base_level := 0          # niveau minimal (donjon d'une zone de haut niveau)
+var bonus_loot := 1.0        # donjon instable : meilleur butin
+var title := "Crypte du Roi squelette"
+var room_bonus := 0
+
+
+func level() -> int:
+	return maxi(GameState.level, base_level)
 
 
 func _init(p_seed: int = 0, p_difficulty: int = 0) -> void:
@@ -24,7 +32,7 @@ func _init(p_seed: int = 0, p_difficulty: int = 0) -> void:
 
 func _ready() -> void:
 	_rng.seed = dungeon_seed
-	var room_count := 7 + difficulty
+	var room_count := 7 + difficulty + room_bonus
 	gen.generate(dungeon_seed, room_count)
 	_build_geometry()
 	_populate()
@@ -138,7 +146,7 @@ func _add_prop(file: String, pos: Vector3, radius: float) -> void:
 
 # ------------------------------------------------------------------ Contenu
 func _populate() -> void:
-	var lvl := GameState.level
+	var lvl := level()
 	for r in gen.rooms:
 		var center := gen.room_center(r)
 		# Décor dans les coins.
@@ -196,7 +204,7 @@ func _pick_enemy() -> String:
 
 func spawn_enemy(kind: String, pos: Vector3, elite: bool) -> Enemy:
 	var e := Enemy.new()
-	e.setup(kind, GameState.level, difficulty, elite)
+	e.setup(kind, level(), difficulty, elite)
 	e.position = pos
 	e.rotation.y = randf() * TAU
 	add_child(e)
@@ -210,8 +218,8 @@ func _on_enemy_died(a: Actor) -> void:
 		return
 	GameState.add_xp(e.xp_value)
 	var diff: Dictionary = GameData.DIFFICULTIES[difficulty]
-	var loot_mult: float = diff["loot"]
-	var ilvl: int = GameState.level + int(diff["ilvl"]) + (2 if e.is_boss else 0)
+	var loot_mult: float = float(diff["loot"]) * bonus_loot
+	var ilvl: int = level() + int(diff["ilvl"]) + (2 if e.is_boss else 0)
 	var pos := e.global_position
 	pos.y = 0.0
 	# Or
@@ -287,8 +295,8 @@ func _process(_delta: float) -> void:
 		_chest_opened = true
 		var diff: Dictionary = GameData.DIFFICULTIES[difficulty]
 		for i in 3:
-			LootDrop.drop_item(self, _chest_pos + Vector3(0, 0, 2), ItemFactory.random_item(GameState.level + int(diff["ilvl"]), diff["loot"] * 2.0, 1 if i == 0 else 0))
-		LootDrop.drop_gold(self, _chest_pos + Vector3(0, 0, 2), 20 + GameState.level * 8)
+			LootDrop.drop_item(self, _chest_pos + Vector3(0, 0, 2), ItemFactory.random_item(level() + int(diff["ilvl"]), diff["loot"] * 2.0, 1 if i == 0 else 0))
+		LootDrop.drop_gold(self, _chest_pos + Vector3(0, 0, 2), 20 + level() * 8)
 		Events.notify("Coffre au trésor !", Color(1, 0.85, 0.2))
 	if _exit_open and Combat.flat_dist(p.global_position, exit_pos) < 1.8:
 		_exit_open = false

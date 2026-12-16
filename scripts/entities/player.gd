@@ -14,6 +14,10 @@ const DASH_IFRAMES := 0.24
 const DASH_STRIKE_WINDOW := 0.3 # attaque juste après un dash = frappe éclair
 const ATTACK_BUFFER := 0.28     # mémorise un appui d'attaque un peu en avance
 const AIM_ASSIST_DEG := 55.0    # cône d'aide à la visée autour du joystick
+# Monture (loup de braise) : hors combat, hors donjon.
+const MOUNT_CAST := 0.9
+const MOUNT_SPEED := 1.75
+const COMBAT_LOCK := 3.0        # secondes sans combat avant de pouvoir monter
 const POTION_CD := 1.0
 
 var class_id := ""
@@ -43,6 +47,10 @@ var _cancelable := false        # la frappe est partie : la fin d'animation peut
 var _since_dash := 99.0
 var _trail_t := 0.0
 var _dodge_text_cd := 0.0
+var mounted := false
+var mount_cast := 0.0
+var _mount: Node3D
+var _combat_t := 0.0
 
 var aim_indicator: Node3D
 var _aim_line: MeshInstance3D
@@ -111,6 +119,7 @@ func crit_chance(target: Actor) -> float:
 
 
 func on_damage_dealt(_target: Actor, _amount: float, opts: Dictionary) -> void:
+	_combat_t = COMBAT_LOCK
 	match cdef.get("passive", ""):
 		"holy_strikes":
 			heal(max_hp * 0.01)
@@ -119,7 +128,85 @@ func on_damage_dealt(_target: Actor, _amount: float, opts: Dictionary) -> void:
 				_target.add_dot(_amount * 0.4, 3.0)
 
 
+# ------------------------------------------------------------------ Monture
+func request_mount() -> void:
+	if not alive:
+		return
+	if mounted:
+		dismount()
+		return
+	if mount_cast > 0.0:
+		return
+	if get_parent() is Dungeon:
+		Events.notify("Pas de monture dans les donjons", Color(1, 0.6, 0.4))
+		return
+	if _combat_t > 0.0:
+		Events.notify("Impossible en combat", Color(1, 0.5, 0.4))
+		return
+	mount_cast = MOUNT_CAST
+	Fx.magic_circle(global_position, 1.6, Color(1.0, 0.55, 0.2), MOUNT_CAST)
+
+
+func _tick_mount(delta: float) -> void:
+	if mount_cast > 0.0:
+		# Invocation : interrompue si on bouge ou si on combat.
+		if input_move.length() > 0.3 or _combat_t > 0.0:
+			mount_cast = 0.0
+			return
+		mount_cast -= delta
+		if mount_cast <= 0.0:
+			mount_cast = 0.0
+			_mount_up()
+	if mounted and _mount and model:
+		var moving := Vector2(velocity.x, velocity.z).length() > 0.5
+		_mount.rotation.x = sin(Time.get_ticks_msec() * 0.018) * 0.06 if moving else 0.0
+		model.position.y = 0.55 + (absf(sin(Time.get_ticks_msec() * 0.018)) * 0.08 if moving else 0.0)
+
+
+func _mount_up() -> void:
+	mounted = true
+	_mount = ModelUtil.make_wolf(Color(1.0, 0.45, 0.12))
+	_mount.scale = Vector3.ONE * 2.1
+	_mount.position = Vector3(0, -0.35, 0)
+	add_child(_mount)
+	var fire := Fx.particles(Vector3.ZERO, {"one_shot": false, "attach": true, "amount": 16, "life": 0.6,
+		"speed": 0.8, "tex": "flame", "color": Color(1.0, 0.5, 0.15), "size": 0.45, "size_min": 0.2,
+		"gravity": Vector3(0, 2.0, 0), "explosive": 0.0, "box": Vector3(0.4, 0.2, 0.9)})
+	fire.position = Vector3(0, 0.9, 0)
+	_mount.add_child(fire)
+	if model:
+		model.position.y = 0.55
+	current_anim = ""
+	play_anim(idle_anim)
+	Fx.flash(global_position + Vector3(0, 1.0, 0), Color(1.0, 0.6, 0.25), 2.5, 0.25)
+	Fx.smoke(global_position, 6, 0.8, Color(0.5, 0.4, 0.35))
+
+
+func dismount() -> void:
+	mount_cast = 0.0
+	if not mounted:
+		return
+	mounted = false
+	if is_instance_valid(_mount):
+		_mount.queue_free()
+	_mount = null
+	if model:
+		model.position.y = 0.0
+	Fx.smoke(global_position, 5, 0.7, Color(0.5, 0.4, 0.35))
+
+
+func update_locomotion_anim(moving: bool) -> void:
+	if mounted:
+		play_anim(idle_anim)
+		return
+	super.update_locomotion_anim(moving)
+
+
 func on_damaged(_amount: float, _source: Actor) -> void:
+	_combat_t = COMBAT_LOCK
+	if mounted:
+		dismount()
+		Events.notify("Désarçonné !", Color(1, 0.5, 0.3))
 	if anim and action_lock <= 0.0 and randf() < 0.3:
 		play_anim("Hit_A", 0.05, 1.5, 0.2)
 
@@ -160,6 +247,8 @@ func _physics_process(delta: float) -> void:
 		return
 	_tick_cooldowns(delta)
 	_read_keyboard()
+	_combat_t = maxf(0.0, _combat_t - delta)
+	_tick_mount(delta)
 	var move := Vector3(input_move.x, 0, input_move.y)
 	if move.length() > 1.0:
 		move = move.normalized()
@@ -172,6 +261,8 @@ func _physics_process(delta: float) -> void:
 	_attack_buffer = maxf(0.0, _attack_buffer - delta)
 	_since_dash += delta
 	var wants_attack := held or _attack_buffer > 0.0
+	if mounted and (wants_attack or not _queued.is_empty()):
+		dismount()
 
 	# Annulation d'animation : une fois la frappe partie, bouger ou lancer un sort coupe la fin.
 	if _cancelable and action_lock > 0.0 and (move.length() > 0.3 or not _queued.is_empty()) and _pending_skill != "whirlwind":
@@ -211,7 +302,7 @@ func _physics_process(delta: float) -> void:
 	if move.length() > 0.1 and can_move() and not attacking_now:
 		var whirling := _pending_skill == "whirlwind"
 		var lock_slow := 0.0 if (action_lock > 0.0 and not whirling) else 1.0
-		desired = move * move_speed * speed_mult() * lock_slow
+		desired = move * move_speed * speed_mult() * lock_slow * (MOUNT_SPEED if mounted else 1.0)
 		if action_lock <= 0.0 or whirling:
 			face_dir(move)
 	if not can_move():
@@ -245,6 +336,8 @@ func _read_keyboard() -> void:
 		request_dash()
 	if Input.is_action_just_pressed("potion"):
 		use_potion()
+	if Input.is_action_just_pressed("mount"):
+		request_mount()
 
 
 func _tick_cooldowns(delta: float) -> void:
@@ -413,6 +506,8 @@ func _after_cast(def: Dictionary, serial := -1) -> void:
 func request_dash() -> void:
 	if dash_charges <= 0 or not can_act():
 		return
+	if mounted:
+		dismount()
 	if dash_charges == DASH_CHARGES:
 		dash_cd = DASH_RECHARGE
 	dash_charges -= 1

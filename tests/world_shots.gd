@@ -29,7 +29,7 @@ func _run() -> void:
 	main.class_select.chosen.emit("warrior")
 	await _frames(30)
 	var t: Town = main.current_world
-	main.player.global_position = t.gate_pos + Vector3(6, 0.5, 0)
+	main.player.global_position = t.gates["west"]["pos"] + Vector3(6, 0.5, 0)
 	main.cam.snap()
 	await _frames(30)
 	await _shot("1_capital_gate")

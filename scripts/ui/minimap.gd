@@ -112,6 +112,15 @@ func _draw_region(r: Rect2) -> void:
 		bp = bp.clamp(Vector2(8, 8), size - Vector2(8, 8))
 		draw_circle(bp, 8.0, Color(0.3, 0.02, 0.0, 0.8))
 		Icons.draw(self, "skull", bp, 7.5, Color(1, 0.5, 0.15))
+	if not region.event.is_empty():
+		var ep: Vector2 = (to_map.call(region.event["pos"]) as Vector2).clamp(Vector2(8, 8), size - Vector2(8, 8))
+		var ec := Color(1, 0.4, 0.2) if region.event["type"] == "horde" else Color(0.5, 0.9, 1.0)
+		draw_circle(ep, 8.5, Color(0, 0, 0, 0.6))
+		Icons.draw(self, "star", ep, 7.5, ec)
+	if not region.rift.is_empty():
+		var rp: Vector2 = (to_map.call(region.rift["pos"]) as Vector2).clamp(Vector2(8, 8), size - Vector2(8, 8))
+		draw_circle(rp, 8.5, Color(0, 0, 0, 0.6))
+		Icons.draw(self, "spiral", rp, 7.5, Color(0.9, 0.35, 1.0))
 	if region.dungeon_pos != Vector3.INF:
 		var dp: Vector2 = to_map.call(region.dungeon_pos)
 		if r.grow(-4).has_point(dp):

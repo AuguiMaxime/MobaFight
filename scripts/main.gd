@@ -11,6 +11,8 @@ var env: Environment
 var _dungeon_difficulty := 0
 var current_zone := GameData.CAPITAL   # zone du monde ouvert où se trouve le joueur
 var _dungeon_from := ""                # zone d'où l'on est entré dans le donjon
+var _rift_pos := Vector3.INF           # faille instable : point de retour
+var _rift := false
 
 
 func _ready() -> void:
@@ -88,7 +90,17 @@ func go_zone(zone_id: String, from := "") -> void:
 	_load_world.call_deferred("zone", 0, from)
 
 
+## Faille instable : petit donjon éphémère au butin doublé.
+func go_rift(pos: Vector3) -> void:
+	_dungeon_from = current_zone
+	_rift_pos = pos
+	_rift = true
+	_load_world.call_deferred("dungeon", mini(GameState.max_difficulty, 1), "")
+
+
 func go_dungeon(difficulty: int) -> void:
+	_rift = false
+	_rift_pos = Vector3.INF
 	_dungeon_from = current_zone
 	_load_world.call_deferred("dungeon", difficulty, "")
 
@@ -125,10 +137,13 @@ func _load_world(kind: String, difficulty: int, from := "") -> void:
 		env.fog_density = 0.008
 	elif kind == "zone":
 		var r := Region.new(current_zone, from)
+		if from == "rift":
+			r.arrive_pos = _rift_pos
 		current_world = r
 		add_child(r)
 		r.station_entered.connect(hud.open_station)
 		r.travel_requested.connect(_travel)
+		r.rift_entered.connect(go_rift)
 		r.hud_banner.connect(func(t: String): hud.show_banner(t, Color(0.55, 0.85, 1.0)))
 		start = r.player_start
 		sun.light_energy = 0.75
@@ -142,6 +157,12 @@ func _load_world(kind: String, difficulty: int, from := "") -> void:
 	else:
 		_dungeon_difficulty = difficulty
 		var d := Dungeon.new(randi(), difficulty)
+		var zl: int = GameData.zone_def(_dungeon_from)["level"] if _dungeon_from != "" else 1
+		d.base_level = zl
+		if _rift:
+			d.bonus_loot = 2.0
+			d.room_bonus = -2
+			d.title = "Faille instable"
 		current_world = d
 		add_child(d)
 		start = d.player_start
@@ -153,7 +174,7 @@ func _load_world(kind: String, difficulty: int, from := "") -> void:
 		env.background_color = Color(0.02, 0.012, 0.012)
 		env.fog_light_color = Color(0.08, 0.04, 0.03)
 		env.fog_density = 0.014
-		Events.notify("%s - Crypte du Roi squelette" % GameData.DIFFICULTIES[difficulty]["name"], GameData.DIFFICULTIES[difficulty]["color"])
+		Events.notify("%s - %s" % [GameData.DIFFICULTIES[difficulty]["name"], d.title], GameData.DIFFICULTIES[difficulty]["color"])
 	Fx.world = current_world
 	player = Player.new()
 	player.in_town = kind == "town"
@@ -171,12 +192,12 @@ func _load_world(kind: String, difficulty: int, from := "") -> void:
 	cam.snap()
 	hud.set_player(player, kind == "town")
 	if current_world is Dungeon:
-		hud.set_dungeon((current_world as Dungeon).gen)
+		hud.set_dungeon((current_world as Dungeon).gen, (current_world as Dungeon).title)
 	else:
 		hud.set_zone(current_zone, current_world as Region)
 		var z := GameData.zone_def(current_zone)
 		var dg := GameData.zone_danger(current_zone, GameState.level)
-		if from != "" and from != "dungeon" and from != "tp":
+		if from != "" and from != "dungeon" and from != "tp" and from != "rift":
 			hud.show_banner(String(z["name"]).to_upper(), dg["color"])
 		if z["kind"] != "town":
 			Events.notify("%s · Niv. %d-%d · %s" % [z["name"], int(z["level"]), int(z["max_level"]), dg["name"]], dg["color"])
@@ -199,7 +220,10 @@ func _on_dungeon_exit() -> void:
 		Events.notify("Difficulté %s débloquée !" % GameData.DIFFICULTIES[GameState.max_difficulty]["name"], Color(1, 0.6, 0.2))
 	Events.notify("Donjon terminé ! +%d or" % bonus, Color(1, 0.85, 0.3))
 	# Retour à l'entrée du donjon dans le monde ouvert (ou en ville si on venait de là).
-	if _dungeon_from != "" and _dungeon_from != GameData.CAPITAL:
+	if _rift and _dungeon_from != "" and _dungeon_from != GameData.CAPITAL:
+		_rift = false
+		go_zone(_dungeon_from, "rift")
+	elif _dungeon_from != "" and _dungeon_from != GameData.CAPITAL:
 		go_zone(_dungeon_from, "dungeon")
 	else:
 		go_town()

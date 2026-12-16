@@ -9,6 +9,7 @@ var main: Node
 func _ready() -> void:
 	await _run()
 	await _run_v06()
+	await _run_v07()
 	print("WORLD TEST OK")
 	get_tree().quit()
 
@@ -29,7 +30,7 @@ func _run() -> void:
 	# Sortie ouest de la capitale
 	var p: Player = main.player
 	await _frames(70)
-	p.global_position = (main.current_world as Town).gate_pos + Vector3(0, 0.5, 0)
+	p.global_position = (main.current_world as Town).gates["west"]["pos"] + Vector3(0, 0.5, 0)
 	await _frames(10)
 	assert(main.current_world is Region)
 	var r: Region = main.current_world
@@ -149,3 +150,99 @@ func _run_v06() -> void:
 		main.hud.open_station(k)
 		await _frames(2)
 		main.hud.close_panel()
+
+
+## v0.7 : 12 zones, événements, failles, monture.
+func _run_v07() -> void:
+	# Carte : 12 zones sauvages, liaisons symétriques, toutes atteignables depuis la capitale.
+	var wild := 0
+	for id in GameData.ZONES:
+		var z: Dictionary = GameData.ZONES[id]
+		if z["kind"] == "wild":
+			wild += 1
+			assert(z.has("outpost"))
+		for d in z["links"]:
+			var o: String = z["links"][d]
+			assert(GameData.ZONES[o]["links"].get(GameData.OPPOSITE_DIR[d], "") == id)
+	assert(wild == 12)
+	var seen := {GameData.CAPITAL: true}
+	var todo := [GameData.CAPITAL]
+	while not todo.is_empty():
+		var cur: String = todo.pop_back()
+		for d in GameData.ZONES[cur]["links"]:
+			var o: String = GameData.ZONES[cur]["links"][d]
+			if not seen.has(o):
+				seen[o] = true
+				todo.append(o)
+	assert(seen.size() == GameData.ZONES.size())
+	print("carte : 12 zones reliées OK")
+	# Chaque zone se charge
+	for id in GameData.ZONES:
+		if GameData.ZONES[id]["kind"] != "wild":
+			continue
+		main.go_zone(id, "tp")
+		await _frames(4)
+		var rr: Region = main.current_world
+		assert(rr.zone_id == id and rr.outpost_pos != Vector3.INF)
+		print("  ", id, " niv ", GameData.ZONES[id]["level"], "-", GameData.ZONES[id]["max_level"], " camps ", rr.camps.size(), " ressources ", rr.nodes.size(), " liens ", GameData.ZONES[id]["links"].keys())
+	# Capitale : 3 sorties
+	main.go_town()
+	await _frames(6)
+	print("sorties capitale : ", (main.current_world as Town).gates.keys())
+	# Événement horde
+	main.go_zone("bois_cendres", "tp")
+	await _frames(6)
+	var r: Region = main.current_world
+	var p: Player = main.player
+	p.invuln_time = 9999.0
+	r._start_event("horde")
+	var ep: Vector3 = r.event["pos"]
+	p.global_position = ep + Vector3(0, 0.5, 2)
+	await _frames(5)
+	assert(r.event["started"])
+	for w in Region.HORDE_WAVES:
+		for e in r.event["enemies"]:
+			if is_instance_valid(e) and (e as Enemy).alive:
+				(e as Enemy).take_damage(9999999.0, p)
+		await _frames(3)
+	assert(r.event.is_empty())
+	print("horde OK")
+	r._start_event("crystals")
+	var cn: Dictionary = r.event["nodes"][0]
+	var before := int(GameState.resources[cn["kind"]])
+	p.global_position = cn["pos"] + Vector3(0.5, 0.5, 0.5)
+	await _frames(90)
+	assert(int(GameState.resources[cn["kind"]]) >= before + 4)
+	r._end_event(false)
+	print("pluie de cristaux OK")
+	# Faille instable
+	r._open_rift()
+	var rp: Vector3 = r.rift["pos"]
+	p.global_position = rp + Vector3(0, 0.5, 0)
+	await _frames(8)
+	assert(main.current_world is Dungeon and (main.current_world as Dungeon).bonus_loot == 2.0)
+	print("faille : ", (main.current_world as Dungeon).title, " salles ", (main.current_world as Dungeon).gen.rooms.size())
+	Events.dungeon_exit_reached.emit()
+	await _frames(8)
+	assert(main.current_world is Region)
+	assert(Combat.flat_dist(main.player.global_position, rp) < 5.0)
+	print("retour de faille OK")
+	# Monture
+	p = main.player
+	p.input_move = Vector2.ZERO
+	await _frames(int(Player.COMBAT_LOCK * 60) + 5)
+	p.request_mount()
+	await _frames(int(Player.MOUNT_CAST * 60) + 5)
+	assert(p.mounted)
+	var x0 := p.global_position.x
+	p.set_meta("touch_move", true)
+	p.input_move = Vector2(1, 0)
+	await _frames(30)
+	var mounted_dist := p.global_position.x - x0
+	p.input_move = Vector2.ZERO
+	p.set_meta("touch_move", false)
+	p.take_damage(1.0, null)
+	assert(not p.mounted)
+	print("monture OK, distance en 0,5 s : ", snappedf(mounted_dist, 0.1))
+	p.request_mount()
+	assert(p.mount_cast == 0.0)  # en combat : refusé
