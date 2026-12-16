@@ -62,6 +62,7 @@ Ajouter une arme, un sort, une classe, un ennemi ou un talent = ajouter une entr
 ```
 godot --headless --path . res://tests/smoke_test.tscn   # les 6 classes : ville, donjon, sorts, boss, loot, panneaux
 godot --headless --path . res://tests/touch_test.tscn   # joystick, tap, glisser-viser, annulation
+godot --headless --path . res://tests/combat_test.tscn  # dash à charges, invincibilité, annulations, titube, écrasement
 ```
 
 ## Crédits

@@ -54,6 +54,9 @@ var _overlay: StandardMaterial3D
 var knock_velocity := Vector3.ZERO
 var _airborne := false
 var heavy := false        # résiste au recul (boss, golem)
+var last_attacker: Actor  # pour créditer un écrasement contre un mur
+const KNOCK_DECAY := 28.0
+const WALL_SLAM_SPEED := 6.5
 
 
 func _init() -> void:
@@ -202,8 +205,14 @@ func can_move() -> bool:
 
 # ------------------------------------------------------------------ Dégâts
 func take_damage(amount: float, source: Actor, is_crit := false) -> float:
-	if not alive or invuln_time > 0.0:
+	if not alive:
 		return 0.0
+	if invuln_time > 0.0:
+		if source != null:
+			on_dodged(source)
+		return 0.0
+	if source != null and is_instance_valid(source):
+		last_attacker = source
 	var dmg := amount * 100.0 / (100.0 + maxf(armor, 0.0))
 	hp -= dmg
 	_flash_time = 0.12
@@ -215,6 +224,7 @@ func take_damage(amount: float, source: Actor, is_crit := false) -> float:
 	health_changed.emit(hp, max_hp)
 	_update_hp_bar()
 	on_damaged(dmg, source)
+	on_hurt_feedback(dmg)
 	if hp <= 0.0:
 		hp = 0.0
 		die(source)
@@ -263,6 +273,20 @@ func jump_arc(height: float, duration: float) -> void:
 	tw.tween_property(model, "position:y", 0.0, duration * 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 
 
+## Projeté contre un mur : dégâts bonus, étourdissement, gros feedback (façon Hades).
+func _wall_slam(speed: float) -> void:
+	knock_velocity = Vector3.ZERO
+	var src: Actor = last_attacker if is_instance_valid(last_attacker) else null
+	var p := global_position + Vector3(0, 0.9, 0)
+	Fx.impact(p, Color(1.0, 0.8, 0.5), true)
+	Fx.smoke(global_position, 5, 0.6, Color(0.5, 0.45, 0.4))
+	Fx.shake(0.15)
+	Fx.hitstop(0.05)
+	Fx.text(global_position + Vector3(0, 2.0, 0), "Écrasé !", Color(1.0, 0.75, 0.35))
+	apply_stun(0.6)
+	take_damage(max_hp * 0.06 + speed * (src.get_power() * 0.15 if src else 1.5), src)
+
+
 func heal(amount: float) -> void:
 	if not alive or amount <= 0.0:
 		return
@@ -272,6 +296,14 @@ func heal(amount: float) -> void:
 
 
 func on_damaged(_amount: float, _source: Actor) -> void:
+	pass
+
+
+func on_dodged(_source: Actor) -> void:
+	pass
+
+
+func on_hurt_feedback(_dmg: float) -> void:
 	pass
 
 
@@ -385,11 +417,17 @@ func apply_movement(desired: Vector3, delta: float) -> void:
 	else:
 		velocity.x = desired.x + knock_velocity.x
 		velocity.z = desired.z + knock_velocity.z
-	knock_velocity = knock_velocity.move_toward(Vector3.ZERO, delta * 40.0)
+	var knock_speed := knock_velocity.length()
+	knock_velocity = knock_velocity.move_toward(Vector3.ZERO, delta * KNOCK_DECAY)
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	else:
 		velocity.y = -0.5
 	move_and_slide()
+	if alive and team == Combat.TEAM_ENEMY and knock_speed > WALL_SLAM_SPEED and dash_time <= 0.0 and is_on_wall():
+		for i in get_slide_collision_count():
+			if not (get_slide_collision(i).get_collider() is Actor):
+				_wall_slam(knock_speed)
+				break
 	if global_position.y < -10.0:
 		global_position.y = 1.0

@@ -111,6 +111,10 @@ func _physics_process(delta: float) -> void:
 				_finish(true)
 				return
 			Combat.hit(source if is_instance_valid(source) else null, a, mult, opts)
+			if is_instance_valid(source) and source is Player:
+				Fx.hitstop(0.022)
+				if is_instance_valid(a) and a.alive:
+					a.knockback(a.global_position - source.global_position, 2.5)
 			if not pierce:
 				_finish(false)
 				return

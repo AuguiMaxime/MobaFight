@@ -30,12 +30,16 @@ static func execute(caster: Actor, skill_id: String, dir: Vector3, point: Vector
 				Fx.sparks(origin + dir * length * 0.6 + Vector3(0, 0.3, 0), color, 16, 9.0)
 				Fx.shake(0.2)
 			if not opts.has("knock"):
-				opts["knock"] = 7.0 if def.has("cd") else 3.0
+				opts["knock"] = 8.0 if def.has("cd") else 4.5
 			var hits := Combat.in_cone(caster.team, origin, dir, length, angle)
 			for a in hits:
 				Combat.hit(caster, a, mult, opts)
-			if not hits.is_empty() and (def.has("cd") or extra.get("finisher", false)):
-				Fx.hitstop(0.07)
+			if not hits.is_empty() and caster is Player:
+				# Hit-stop à chaque coup qui touche : plus long sur les finisseurs et les sorts.
+				var big: bool = def.has("cd") or bool(extra.get("finisher", false))
+				Fx.hitstop((0.085 if big else 0.045) + 0.008 * mini(hits.size() - 1, 4))
+				Fx.shake(0.16 if big else 0.07)
+				Fx.sparks(hits[0].global_position + Vector3(0, 1.0, 0), color, 8 if big else 5, 7.0)
 		"projectile":
 			var count: int = int(def.get("count", 1))
 			var spread: float = float(def.get("spread", 0.0))

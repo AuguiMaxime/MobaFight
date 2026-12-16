@@ -14,6 +14,8 @@ var dummy := false
 var _attack_cd := 0.0
 var _target: Actor
 var _think := 0.0
+var _attack_serial := 0
+var _poise := 0.0               # élites : encaissent un peu avant de tituber
 
 
 func setup(p_kind: String, p_level: int, difficulty: int, elite := false) -> void:
@@ -137,13 +139,21 @@ func ai_move(_delta: float) -> Vector3:
 func _start_attack() -> void:
 	_attack_cd = interval * randf_range(0.9, 1.2)
 	var tref: WeakRef = weakref(_target)
+	_attack_serial += 1
+	var serial := _attack_serial
+	var windup := 0.5 if ranged else 0.48
 	if ranged:
-		play_anim("Spellcast_Shoot", 0.1, 1.0, 0.7)
+		play_anim("Spellcast_Shoot", 0.1, 1.0, 0.75)
 	else:
-		play_anim("1H_Melee_Attack_Chop", 0.1, 1.2, 0.7)
-	var t := get_tree().create_timer(0.45, false)
+		play_anim("1H_Melee_Attack_Chop", 0.1, 1.1, 0.75)
+	# Annonce lisible de l'attaque : éclat rouge + lueur, pour pouvoir esquiver.
+	hit_flash(Color(1.0, 0.25, 0.05), 0.45)
+	Fx.flash(global_position + forward() * 0.5 + Vector3(0, 1.6 * model_scale, 0), Color(1.0, 0.3, 0.1), 0.9, windup * 0.6)
+	var t := get_tree().create_timer(windup, false)
 	t.timeout.connect(func():
 		var target: Actor = tref.get_ref()
+		if serial != _attack_serial:
+			return  # attaque interrompue (l'ennemi a titubé)
 		if not alive or not can_act() or target == null or not target.alive:
 			return
 		if ranged:
@@ -161,8 +171,24 @@ func on_damaged(_amount: float, source: Actor) -> void:
 		aggro = true
 		if source:
 			_target = source
-	if not is_boss and action_lock <= 0.0 and randf() < 0.25 and anim:
-		play_anim("Hit_A", 0.05, 1.5, 0.25)
+	if is_boss or dummy:
+		if dummy and anim:
+			current_anim = ""
+			play_anim("Hit_A", 0.03, 1.6, 0.2)
+		return
+	# Titube : interrompt l'attaque en cours (les élites ont un peu de « poise »).
+	if is_elite:
+		_poise += _amount
+		if _poise < max_hp * 0.12:
+			return
+		_poise = 0.0
+	_attack_serial += 1
+	_attack_cd = maxf(_attack_cd, 0.35)
+	if anim:
+		current_anim = ""
+		play_anim("Hit_A" if randf() < 0.5 or not anim.has_animation("Hit_B") else "Hit_B", 0.03, 1.7, 0.22)
+	else:
+		action_lock = 0.22
 
 
 func die(killer: Actor) -> void:
@@ -171,6 +197,16 @@ func die(killer: Actor) -> void:
 	super.die(killer)
 	if dummy:
 		return
+	# Éjection du corps dans le sens du coup + petit gel sur le coup fatal.
+	if killer and is_instance_valid(killer) and not heavy:
+		var away := global_position - killer.global_position
+		away.y = 0
+		if away.length() > 0.01:
+			knock_velocity = away.normalized() * maxf(knock_velocity.length(), 11.0)
+		if killer is Player:
+			Fx.hitstop(0.05)
+	if is_boss:
+		Fx.hitstop(0.7, 0.2)
 	Fx.flash(global_position + Vector3(0, 1.0, 0), Color(0.6, 1.0, 0.8), 2.5, 0.3, "soft")
 	Fx.embers(global_position + Vector3(0, 0.8, 0), Color(0.4, 1.0, 0.7), 12, 0.5)
 	if is_elite or is_boss:

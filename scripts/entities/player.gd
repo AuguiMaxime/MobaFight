@@ -5,8 +5,15 @@ extends Actor
 signal cooldowns_changed
 
 const BASE_SPEED := 5.5
-const DASH_CD := 4.0
-const DASH_DIST := 5.0
+# Dash façon Hades : court, rapide, invincible, à charges.
+const DASH_CHARGES := 2
+const DASH_RECHARGE := 1.1      # secondes pour recharger une charge
+const DASH_DIST := 4.4
+const DASH_TIME := 0.17
+const DASH_IFRAMES := 0.24
+const DASH_STRIKE_WINDOW := 0.3 # attaque juste après un dash = frappe éclair
+const ATTACK_BUFFER := 0.28     # mémorise un appui d'attaque un peu en avance
+const AIM_ASSIST_DEG := 55.0    # cône d'aide à la visée autour du joystick
 const POTION_CD := 1.0
 
 var class_id := ""
@@ -16,7 +23,8 @@ var stats: Dictionary
 var slots: Array = []           # [attaque, sort1, sort2, sort3, ultime]
 var cooldowns := {}             # skill id -> temps restant
 var cd_totals := {}             # skill id -> durée de recharge totale
-var dash_cd := 0.0
+var dash_cd := 0.0              # temps avant la prochaine charge de dash
+var dash_charges := DASH_CHARGES
 var potion_cd := 0.0
 
 # Entrées (remplies par le HUD tactile ou le clavier)
@@ -27,6 +35,14 @@ var _attack_timer := 0.0
 var _pending_skill := ""        # pour l'animation en cours
 var _combo := 0
 var _combo_timer := 0.0
+var _attack_buffer := 0.0
+var _attack_was_held := false
+var _action_serial := 0         # invalide la frappe en attente si l'action est annulée
+var _action_kind := ""          # "attack" ou "skill" : action en cours
+var _cancelable := false        # la frappe est partie : la fin d'animation peut être annulée
+var _since_dash := 99.0
+var _trail_t := 0.0
+var _dodge_text_cd := 0.0
 
 var aim_indicator: Node3D
 var _aim_line: MeshInstance3D
@@ -148,35 +164,51 @@ func _physics_process(delta: float) -> void:
 	if move.length() > 1.0:
 		move = move.normalized()
 
-	# Attaque de base maintenue : avance vers la cible si besoin.
+	# Entrée d'attaque : maintien = enchaînement continu, appui bref mémorisé (buffer).
+	var held := attack_held or Input.is_action_pressed("attack")
+	if held and not _attack_was_held:
+		_attack_buffer = ATTACK_BUFFER
+	_attack_was_held = held
+	_attack_buffer = maxf(0.0, _attack_buffer - delta)
+	_since_dash += delta
+	var wants_attack := held or _attack_buffer > 0.0
+
+	# Annulation d'animation : une fois la frappe partie, bouger ou lancer un sort coupe la fin.
+	if _cancelable and action_lock > 0.0 and (move.length() > 0.3 or not _queued.is_empty()) and _pending_skill != "whirlwind":
+		action_lock = 0.0
+		_cancelable = false
+
 	var desired := Vector3.ZERO
 	var attack_def: Dictionary = GameData.skill(slots[0])
 	var interval: float = float(attack_def.get("interval", 1.0)) / (1.0 + stats.get("aspd", 0.0) / 100.0)
 	_attack_timer = maxf(0.0, _attack_timer - delta)
-	var wants_attack := attack_held or Input.is_action_pressed("attack")
-	if wants_attack and move.length() < 0.2 and can_act():
+	var attacking_now := false
+	if wants_attack and can_act() and dash_time <= 0.0:
 		var rng: float = attack_def.get("range", 2.5)
-		var target := Combat.nearest(team, global_position, maxf(rng, 7.0) + 2.0, true)
-		if target:
+		var stick := move.length() > 0.25
+		var aim_dir := _attack_aim(move if stick else Vector3.ZERO, rng)
+		var target: Actor = aim_dir.get("target")
+		if not stick and target and _since_dash > DASH_STRIKE_WINDOW:
+			# Joystick au repos : on avance vers la cible auto si elle est hors de portée.
 			var dist := Combat.flat_dist(global_position, target.global_position) - target.body_radius
-			if dist > rng * 0.9:
+			if dist > rng * 0.9 and action_lock <= 0.0:
 				var to := target.global_position - global_position
 				to.y = 0
 				desired = to.normalized() * move_speed * speed_mult()
 				face_dir(to)
-			elif _attack_timer <= 0.0 and action_lock <= 0.0:
-				_attack_timer = interval
-				_cast(slots[0], null, interval)
-		elif _attack_timer <= 0.0 and action_lock <= 0.0:
+				attacking_now = true
+		if not attacking_now and _attack_timer <= 0.0 and (action_lock <= 0.0 or _cancelable):
 			_attack_timer = interval
-			_cast(slots[0], null, interval)
+			_attack_buffer = 0.0
+			_cast(slots[0], aim_dir["dir"], interval)
+			attacking_now = true
 
-	# Sorts en attente
-	if not _queued.is_empty() and can_act() and action_lock <= 0.05:
+	# Sorts en attente : un sort coupe une attaque de base (même pendant l'élan).
+	if not _queued.is_empty() and can_act() and (action_lock <= 0.05 or _action_kind == "attack" or _cancelable):
 		var q: Dictionary = _queued.pop_front()
 		_try_cast_slot(q["slot"], q["aim"])
 
-	if move.length() > 0.1 and can_move():
+	if move.length() > 0.1 and can_move() and not attacking_now:
 		var whirling := _pending_skill == "whirlwind"
 		var lock_slow := 0.0 if (action_lock > 0.0 and not whirling) else 1.0
 		desired = move * move_speed * speed_mult() * lock_slow
@@ -186,6 +218,8 @@ func _physics_process(delta: float) -> void:
 		desired = Vector3.ZERO
 	apply_movement(desired, delta)
 	update_locomotion_anim(Vector2(velocity.x, velocity.z).length() > 0.5)
+	_dash_trail(delta)
+	_dodge_text_cd = maxf(0.0, _dodge_text_cd - delta)
 
 	if pet_respawn > 0.0:
 		pet_respawn -= delta
@@ -216,7 +250,13 @@ func _read_keyboard() -> void:
 func _tick_cooldowns(delta: float) -> void:
 	for k in cooldowns.keys():
 		cooldowns[k] = maxf(0.0, cooldowns[k] - delta)
-	dash_cd = maxf(0.0, dash_cd - delta)
+	if dash_charges < DASH_CHARGES:
+		dash_cd = maxf(0.0, dash_cd - delta)
+		if dash_cd <= 0.0:
+			dash_charges += 1
+			if dash_charges < DASH_CHARGES:
+				dash_cd = DASH_RECHARGE
+			cooldowns_changed.emit()
 	_combo_timer = maxf(0.0, _combo_timer - delta)
 	potion_cd = maxf(0.0, potion_cd - delta)
 
@@ -259,7 +299,10 @@ func _cast(sid: String, aim, anim_time: float) -> void:
 	var def: Dictionary = GameData.skill(sid)
 	var dir: Vector3
 	var point: Vector3
-	if aim == null:
+	if aim is Vector3:
+		dir = aim
+		point = global_position + dir * float(def.get("range", 2.5))
+	elif aim == null:
 		var auto := Skills.auto_aim(self, def)
 		dir = auto["dir"]
 		point = auto["point"]
@@ -295,13 +338,25 @@ func _cast(sid: String, aim, anim_time: float) -> void:
 		if _combo % 3 == 2:
 			bonus *= 1.5
 			extra["finisher"] = true
-			extra["knock"] = 8.0
+			extra["knock"] = 11.0
+		if _since_dash <= DASH_STRIKE_WINDOW:
+			# Frappe éclair : attaque enchaînée juste après un dash.
+			bonus *= 1.4
+			extra["finisher"] = true
+			extra["knock"] = maxf(float(extra.get("knock", 0.0)), 9.0)
+			_since_dash = 99.0
+			Fx.flash(global_position + dir * 1.2 + Vector3(0, 1.0, 0), Color(1, 0.85, 0.5), 2.2, 0.14)
 		_combo += 1
 		_combo_timer = anim_time + 0.6
 		if cdef.get("melee", false):
-			var tgt := Combat.nearest(team, global_position, 3.5)
-			if tgt and Combat.flat_dist(tgt.global_position, global_position) > 1.4:
-				start_dash(dir, 0.9, 0.1)
+			# Petit pas en avant à chaque coup (élan), plus grand si la cible est un peu loin.
+			var tgt := Combat.nearest(team, global_position, 3.8)
+			var gap := Combat.flat_dist(tgt.global_position, global_position) - tgt.body_radius - 0.9 if tgt else 0.6
+			if gap > 0.15:
+				start_dash(dir, clampf(gap, 0.2, 1.4), 0.09)
+		else:
+			# Recul de tir : léger, pour la sensation de puissance.
+			knockback(-dir, 1.5)
 	else:
 		if not cdef.get("melee", false) or def["type"] in ["buff", "heal", "summon", "area"]:
 			Fx.magic_circle(global_position, 1.8, def.get("color", Color(1, 0.6, 0.2)), 0.7)
@@ -311,6 +366,9 @@ func _cast(sid: String, aim, anim_time: float) -> void:
 			if Fx.camera:
 				Fx.camera.punch_zoom(0.85, 0.35)
 			Events.screen_flash.emit(def.get("color", Color(1, 0.6, 0.2)))
+	if is_attack:
+		# Élan raccourci : la frappe part plus tôt, la fin reste annulable.
+		hit_delay *= 0.75
 	var lock := maxf(hit_delay + 0.1, minf(anim_time, 0.7))
 	if def.has("duration") and def["type"] == "self_area":
 		lock = float(def["duration"])
@@ -319,19 +377,30 @@ func _cast(sid: String, aim, anim_time: float) -> void:
 		var length := anim.get_animation(anim_name).length
 		spd = clampf(length / maxf(lock, 0.2), 1.0, 3.0)
 	_pending_skill = sid
-	play_anim(anim_name, 0.08, spd, lock)
+	_action_serial += 1
+	var serial := _action_serial
+	_action_kind = "attack" if is_attack else "skill"
+	_cancelable = false
+	current_anim = ""   # force la relance de l'animation (enchaînement du combo)
+	play_anim(anim_name, 0.05, spd, lock)
 	if hit_delay > 0.0:
 		var t := get_tree().create_timer(hit_delay / spd * 1.0, false)
 		t.timeout.connect(func():
+			# Une attaque de base annulée (dash, sort) ne frappe pas ; un sort payé part toujours.
+			if is_attack and serial != _action_serial:
+				return
 			if alive and can_act():
 				Skills.execute(self, sid, dir, point, bonus, extra)
-				_after_cast(def))
+				_after_cast(def, serial))
 	else:
 		Skills.execute(self, sid, dir, point, bonus, extra)
-		_after_cast(def)
+		_after_cast(def, serial)
 
 
-func _after_cast(def: Dictionary) -> void:
+func _after_cast(def: Dictionary, serial := -1) -> void:
+	if serial == _action_serial:
+		_cancelable = true
+		_action_kind = ""
 	if def.has("mana_gain"):
 		mana = minf(max_mana, mana + float(def["mana_gain"]))
 	if def.get("type", "") == "self_area" and def.has("duration"):
@@ -342,20 +411,96 @@ func _after_cast(def: Dictionary) -> void:
 
 
 func request_dash() -> void:
-	if dash_cd > 0.0 or not can_act():
+	if dash_charges <= 0 or not can_act():
 		return
-	dash_cd = DASH_CD
+	if dash_charges == DASH_CHARGES:
+		dash_cd = DASH_RECHARGE
+	dash_charges -= 1
 	var dir := Vector3(input_move.x, 0, input_move.y)
 	if dir.length() < 0.2:
 		dir = forward()
 	face_dir(dir)
 	root_time = 0.0
-	start_dash(dir, DASH_DIST, 0.3, true)
-	play_anim("Dodge_Forward", 0.05, 1.4, 0.3)
+	# Le dash annule tout : élan d'attaque, fin d'animation, recul subi.
+	if _action_kind == "attack":
+		_action_serial += 1
+	_action_kind = ""
+	_cancelable = false
+	action_lock = 0.0
+	knock_velocity = Vector3.ZERO
+	if _pending_skill == "whirlwind":
+		_pending_skill = ""
+	start_dash(dir, DASH_DIST, DASH_TIME, false)
+	invuln_time = maxf(invuln_time, DASH_IFRAMES)
+	_since_dash = -DASH_TIME
+	current_anim = ""
+	play_anim("Dodge_Forward", 0.03, 2.0, DASH_TIME)
+	jump_arc(0.18, DASH_TIME)
 	Fx.smoke(global_position, 4, 0.4, Color(0.55, 0.5, 0.45))
-	Fx.particles(global_position + Vector3(0, 0.6, 0), {"amount": 14, "life": 0.35, "speed": 1.0, "tex": "soft",
+	Fx.particles(global_position + Vector3(0, 0.6, 0), {"amount": 14, "life": 0.3, "speed": 1.0, "tex": "soft",
 		"color": Color(1, 0.7, 0.4), "size": 0.5, "gravity": Vector3.ZERO, "explosive": 0.3})
+	Fx.ring(global_position + Vector3(0, 0.1, 0), 1.2, Color(1, 0.8, 0.5), 0.25)
 	cooldowns_changed.emit()
+
+
+## Traînée lumineuse pendant le dash (feedback d'invincibilité).
+func _dash_trail(delta: float) -> void:
+	if dash_time <= 0.0 or invuln_time <= 0.0:
+		return
+	_trail_t -= delta
+	if _trail_t > 0.0:
+		return
+	_trail_t = 0.025
+	Fx.particles(global_position + Vector3(0, 0.9, 0), {"amount": 3, "life": 0.22, "speed": 0.2, "tex": "soft",
+		"color": Color(1.0, 0.85, 0.55, 0.8), "size": 0.9, "size_min": 0.6, "gravity": Vector3.ZERO, "explosive": 0.9})
+
+
+## Direction d'attaque : joystick + aide à la visée, ou cible automatique.
+func _attack_aim(stick: Vector3, rng: float) -> Dictionary:
+	var reach := rng + 2.0
+	if stick.length() > 0.1:
+		var sd := stick.normalized()
+		var best: Actor = null
+		var best_score := INF
+		for a in Combat.foes_of(team):
+			var to: Vector3 = a.global_position - global_position
+			to.y = 0
+			var dist := to.length()
+			if dist > reach + a.body_radius or dist < 0.01:
+				continue
+			var ang := rad_to_deg(acos(clampf(to.normalized().dot(sd), -1.0, 1.0)))
+			if ang > AIM_ASSIST_DEG:
+				continue
+			var score := dist + ang * 0.05
+			if score < best_score:
+				best_score = score
+				best = a
+		if best:
+			var d := best.global_position - global_position
+			d.y = 0
+			return {"dir": d.normalized(), "target": best}
+		return {"dir": sd, "target": null}
+	var t := Combat.nearest(team, global_position, maxf(rng, 7.0) + 2.0, true)
+	if t:
+		var d2 := t.global_position - global_position
+		d2.y = 0
+		if d2.length() > 0.01:
+			return {"dir": d2.normalized(), "target": t}
+	return {"dir": forward(), "target": null}
+
+
+## Coup encaissé pendant l'invincibilité du dash.
+func on_dodged(_source: Actor) -> void:
+	if _dodge_text_cd > 0.0:
+		return
+	_dodge_text_cd = 0.6
+	Fx.text(global_position + Vector3(0, 2.2, 0), "Esquive !", Color(0.6, 0.95, 1.0))
+
+
+func on_hurt_feedback(dmg: float) -> void:
+	var heavy_hit := dmg > max_hp * 0.08
+	Fx.hitstop(0.07 if heavy_hit else 0.04, 0.1)
+	Events.screen_flash.emit(Color(0.8, 0.05, 0.02, 0.35 if heavy_hit else 0.2))
 
 
 func use_potion() -> void:

@@ -10,6 +10,9 @@ var zoom := 1.0
 var _zoom_goal := 1.0
 var _t := 0.0
 var _noise := FastNoiseLite.new()
+var _lead := Vector3.ZERO        # anticipation : la caméra regarde un peu devant le héros
+const LEAD_AMOUNT := 0.32
+const LEAD_MAX := 2.2
 
 
 func _ready() -> void:
@@ -37,6 +40,7 @@ func punch_zoom(amount := 0.88, hold := 0.25) -> void:
 func snap() -> void:
 	if is_instance_valid(target):
 		global_position = target.global_position
+		_lead = Vector3.ZERO
 
 
 func _process(delta: float) -> void:
@@ -46,7 +50,13 @@ func _process(delta: float) -> void:
 	if is_instance_valid(target):
 		var goal := target.global_position
 		goal.y = 0.0
-		global_position = global_position.lerp(goal, clampf(real_dt * 8.0, 0.0, 1.0))
+		var lead_goal := Vector3.ZERO
+		if target is CharacterBody3D:
+			var v: Vector3 = (target as CharacterBody3D).velocity
+			v.y = 0.0
+			lead_goal = (v * LEAD_AMOUNT).limit_length(LEAD_MAX)
+		_lead = _lead.lerp(lead_goal, clampf(real_dt * 2.5, 0.0, 1.0))
+		global_position = global_position.lerp(goal + _lead, clampf(real_dt * 9.0, 0.0, 1.0))
 	zoom = lerpf(zoom, _zoom_goal, clampf(real_dt * 10.0, 0.0, 1.0))
 	trauma = maxf(0.0, trauma - real_dt * 1.6)
 	var s := trauma * trauma

@@ -443,8 +443,10 @@ func _process(_delta: float) -> void:
 		b.unusable = player.mana < float(GameData.skill(sid).get("mana", 0.0))
 		b.queue_redraw()
 	var db: ActionButton = buttons["dash"]
-	db.cd_ratio = player.dash_cd / Player.DASH_CD if player.dash_cd > 0.0 else 0.0
-	db.cd_text = str(int(ceil(player.dash_cd)))
+	# Dash à charges : balayage seulement quand plus aucune charge, compteur sinon.
+	db.cd_ratio = player.dash_cd / Player.DASH_RECHARGE if player.dash_charges <= 0 else 0.0
+	db.cd_text = ""
+	db.corner_text = str(player.dash_charges) if Player.DASH_CHARGES > 1 else ""
 	db.queue_redraw()
 	var pb: ActionButton = buttons["potion"]
 	pb.corner_text = str(GameState.potions)

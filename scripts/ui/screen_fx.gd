@@ -77,9 +77,9 @@ func _layout() -> void:
 
 
 func do_flash(c: Color) -> void:
-	flash.color = Color(c.r, c.g, c.b, 0.35)
+	flash.color = Color(c.r, c.g, c.b, minf(c.a, 0.35))
 	var tw := flash.create_tween()
-	tw.tween_property(flash, "color:a", 0.0, 0.45)
+	tw.tween_property(flash, "color:a", 0.0, 0.3 if c.a < 0.35 else 0.45)
 
 
 func set_ambient(enabled_embers: bool, strength := 0.75) -> void:
