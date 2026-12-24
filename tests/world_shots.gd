@@ -5,6 +5,7 @@ var main: Node
 
 
 func _ready() -> void:
+	Campaign.auto_skip = true
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://shots"))
 	await _run()
 	get_tree().quit()

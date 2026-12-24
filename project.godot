@@ -15,6 +15,7 @@ Events="*res://scripts/autoload/events.gd"
 GameData="*res://scripts/autoload/game_data.gd"
 SaveService="*res://scripts/autoload/save_service.gd"
 GameState="*res://scripts/autoload/game_state.gd"
+Campaign="*res://scripts/autoload/campaign.gd"
 
 [display]
 

@@ -5,6 +5,7 @@ var main: Node
 
 
 func _ready() -> void:
+	Campaign.auto_skip = true
 	GameState.delete_character()
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)

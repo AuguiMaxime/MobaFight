@@ -11,8 +11,9 @@ var env: Environment
 var _dungeon_difficulty := 0
 var current_zone := GameData.CAPITAL   # zone du monde ouvert où se trouve le joueur
 var _dungeon_from := ""                # zone d'où l'on est entré dans le donjon
-var _rift_pos := Vector3.INF           # faille instable : point de retour
+var _rift_pos := Vector3.INF           # faille ou donjon de l'histoire : point de retour
 var _rift := false
+var _story_quest := ""                 # donjon de la campagne : quête en cours
 
 
 func _ready() -> void:
@@ -25,6 +26,8 @@ func _ready() -> void:
 	hud.go_dungeon.connect(go_dungeon)
 	hud.new_character.connect(_on_new_character)
 	hud.teleport.connect(func(z: String): go_zone(z, "tp"))
+	Campaign.ui = hud
+	Campaign.dungeon_requested.connect(go_story)
 	Events.player_died.connect(_on_player_died)
 	Events.dungeon_exit_reached.connect(_on_dungeon_exit)
 	if GameState.has_character():
@@ -95,11 +98,22 @@ func go_rift(pos: Vector3) -> void:
 	_dungeon_from = current_zone
 	_rift_pos = pos
 	_rift = true
+	_story_quest = ""
 	_load_world.call_deferred("dungeon", mini(GameState.max_difficulty, 1), "")
+
+
+## Donjon de la campagne : même générateur, avec l'ambiance et le boss de l'étape en cours.
+func go_story(quest_id: String, pos: Vector3) -> void:
+	_dungeon_from = current_zone
+	_rift = false
+	_rift_pos = pos
+	_story_quest = quest_id
+	_load_world.call_deferred("dungeon", 0, "")
 
 
 func go_dungeon(difficulty: int) -> void:
 	_rift = false
+	_story_quest = ""
 	_rift_pos = Vector3.INF
 	_dungeon_from = current_zone
 	_load_world.call_deferred("dungeon", difficulty, "")
@@ -163,6 +177,11 @@ func _load_world(kind: String, difficulty: int, from := "") -> void:
 			d.bonus_loot = 2.0
 			d.room_bonus = -2
 			d.title = "Faille instable"
+		if _story_quest != "":
+			var q := Story.quest(_story_quest)
+			d.story = Campaign.current_step(q)
+			d.title = d.story["title"]
+			d.base_level = q["level"]
 		current_world = d
 		add_child(d)
 		start = d.player_start
@@ -174,7 +193,11 @@ func _load_world(kind: String, difficulty: int, from := "") -> void:
 		env.background_color = Color(0.02, 0.012, 0.012)
 		env.fog_light_color = Color(0.08, 0.04, 0.03)
 		env.fog_density = 0.014
-		Events.notify("%s - %s" % [GameData.DIFFICULTIES[difficulty]["name"], d.title], GameData.DIFFICULTIES[difficulty]["color"])
+		if not d.theme.is_empty():
+			env.background_color = d.theme["bg"]
+			env.fog_light_color = d.theme["fog"]
+			env.ambient_light_color = Color(0.55, 0.5, 0.5).lerp(d.theme["light"], 0.35)
+		Events.notify(d.title if _story_quest != "" else "%s - %s" % [GameData.DIFFICULTIES[difficulty]["name"], d.title], GameData.DIFFICULTIES[difficulty]["color"])
 	Fx.world = current_world
 	player = Player.new()
 	player.in_town = kind == "town"
@@ -201,6 +224,7 @@ func _load_world(kind: String, difficulty: int, from := "") -> void:
 			hud.show_banner(String(z["name"]).to_upper(), dg["color"])
 		if z["kind"] != "town":
 			Events.notify("%s · Niv. %d-%d · %s" % [z["name"], int(z["level"]), int(z["max_level"]), dg["name"]], dg["color"])
+	Campaign.world_loaded(current_world, "" if kind == "dungeon" else current_zone, _story_quest if kind == "dungeon" else "")
 	GameState.save_game()
 
 
@@ -215,13 +239,14 @@ func _on_dungeon_exit() -> void:
 	var bonus := 30 + GameState.level * 10 * (1 + _dungeon_difficulty)
 	GameState.add_gold(bonus)
 	GameState.add_xp(50 * (1 + _dungeon_difficulty) * GameState.level)
-	if _dungeon_difficulty == GameState.max_difficulty and GameState.max_difficulty < GameData.DIFFICULTIES.size() - 1:
+	if _story_quest == "" and _dungeon_difficulty == GameState.max_difficulty and GameState.max_difficulty < GameData.DIFFICULTIES.size() - 1:
 		GameState.max_difficulty += 1
 		Events.notify("Difficulté %s débloquée !" % GameData.DIFFICULTIES[GameState.max_difficulty]["name"], Color(1, 0.6, 0.2))
 	Events.notify("Donjon terminé ! +%d or" % bonus, Color(1, 0.85, 0.3))
 	# Retour à l'entrée du donjon dans le monde ouvert (ou en ville si on venait de là).
-	if _rift and _dungeon_from != "" and _dungeon_from != GameData.CAPITAL:
+	if (_rift or _story_quest != "") and _dungeon_from != "" and _dungeon_from != GameData.CAPITAL:
 		_rift = false
+		_story_quest = ""
 		go_zone(_dungeon_from, "rift")
 	elif _dungeon_from != "" and _dungeon_from != GameData.CAPITAL:
 		go_zone(_dungeon_from, "dungeon")
@@ -235,4 +260,5 @@ func _on_new_character() -> void:
 		current_world = null
 	player = null
 	GameState.delete_character()
+	Campaign.reset_session()
 	_show_class_select()

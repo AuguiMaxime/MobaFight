@@ -241,6 +241,12 @@ static func _draw_shape(ci: CanvasItem, kind: String, c: Vector2, r: float, col:
 			_poly(ci, [c + Vector2(0, 0.1) * r, c + Vector2(-0.7, -0.2) * r, c + Vector2(-0.45, 0.35) * r], col)
 			_poly(ci, [c + Vector2(0, -0.1) * r, c + Vector2(0.7, -0.45) * r, c + Vector2(0.5, 0.15) * r], col)
 			ci.draw_circle(c + Vector2(0, -0.5) * r, r * 0.25, col.lightened(0.35))
+		"scroll":
+			_poly(ci, [c + Vector2(-0.5, -0.65) * r, c + Vector2(0.5, -0.65) * r, c + Vector2(0.5, 0.65) * r, c + Vector2(-0.5, 0.65) * r], col)
+			_line(ci, c + Vector2(-0.7, -0.7) * r, c + Vector2(0.7, -0.7) * r, col.lightened(0.2), w * 1.8)
+			_line(ci, c + Vector2(-0.7, 0.7) * r, c + Vector2(0.7, 0.7) * r, col.lightened(0.2), w * 1.8)
+			for i in 3:
+				_line(ci, c + Vector2(-0.3, -0.3 + i * 0.3) * r, c + Vector2(0.3, -0.3 + i * 0.3) * r, Color(0.2, 0.1, 0.05, 0.75), w * 0.6)
 		"close":
 			_line(ci, c + Vector2(-0.55, -0.55) * r, c + Vector2(0.55, 0.55) * r, col, w * 1.4)
 			_line(ci, c + Vector2(0.55, -0.55) * r, c + Vector2(-0.55, 0.55) * r, col, w * 1.4)

@@ -40,6 +40,9 @@ var minimap: Minimap
 var screen_fx: ScreenFx
 var panel_layer: Control
 var current_panel: Control
+var tracker: QuestTracker
+var dialogue: DialogueBox
+var story_screen: StoryScreen
 
 var _joy_index := -1
 var _btn_touch := {}         # index -> {id, start, pos, aiming, cancel}
@@ -57,6 +60,8 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = UiKit.theme()
 	add_child(root)
+	tracker = QuestTracker.new()
+	root.add_child(tracker)
 	_build_status()
 	_build_controls()
 	_build_menu_buttons()
@@ -81,6 +86,11 @@ func _ready() -> void:
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	panel_layer.add_child(dim)
 	root.add_child(panel_layer)
+	dialogue = DialogueBox.new()
+	root.add_child(dialogue)
+	story_screen = StoryScreen.new()
+	root.add_child(story_screen)
+	Events.quest_completed.connect(func(n: String): show_banner(n.to_upper(), UiKit.GOLD))
 	Events.toast.connect(_toast)
 	Events.boss_health.connect(_on_boss_health)
 	Events.level_up.connect(_on_level_up)
@@ -116,6 +126,7 @@ func set_player(p: Player, town: bool) -> void:
 	portrait.queue_redraw()
 	minimap.visible = not town
 	minimap.player = p
+	tracker.player = p
 	minimap.visited.clear()
 	minimap.boss_alive = true
 	screen_fx.set_ambient(true, 0.55 if town else 0.8)
@@ -195,16 +206,16 @@ func _build_status() -> void:
 
 	boss_box = Control.new()
 	boss_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	boss_box.size = Vector2(520, 70)
+	boss_box.size = Vector2(460, 70)
 	boss_lbl = UiKit.title("", 24, Color(1, 0.55, 0.4))
 	boss_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	boss_lbl.size = Vector2(520, 30)
+	boss_lbl.size = Vector2(460, 30)
 	boss_box.add_child(boss_lbl)
 	boss_bar = FancyBar.new()
 	boss_bar.color_a = Color(0.55, 0.03, 0.02)
 	boss_bar.color_b = Color(0.95, 0.2, 0.08)
 	boss_bar.position = Vector2(0, 34)
-	boss_bar.size = Vector2(520, 24)
+	boss_bar.size = Vector2(460, 24)
 	boss_bar.segments = 3
 	boss_box.add_child(boss_bar)
 	var skull := _icon_ctrl("skull", Color(1, 0.85, 0.7), 34)
@@ -302,7 +313,7 @@ func _build_menu_buttons() -> void:
 	var h := UiKit.hbox(10)
 	h.name = "MenuButtons"
 	root.add_child(h)
-	for d in [["bag", _open_inventory], ["star", _open_talents], ["gear", _open_menu]]:
+	for d in [["scroll", _open_journal], ["bag", _open_inventory], ["star", _open_talents], ["gear", _open_menu]]:
 		var b := IconButton.new()
 		b.icon_kind = d[0]
 		b.pressed.connect(d[1])
@@ -329,14 +340,14 @@ func _layout() -> void:
 	joy.rest = Vector2(190, vp.y - 170)
 	joy.queue_redraw()
 	var mb: Control = root.get_node("MenuButtons")
-	mb.position = Vector2(vp.x - 3 * 64 - 2 * 10 - 18, 14)
+	mb.position = Vector2(vp.x - menu_buttons.size() * 74 + 10 - 18, 14)
 	minimap.position = Vector2(vp.x - 170 - 18, 90)
 	var zy := 90.0 + (136.0 if minimap.visible else 0.0)
 	zone_lbl.position = Vector2(vp.x - 18 - 400, zy)
 	zone_lbl.size = Vector2(400, 26)
 	zone_sub.position = Vector2(vp.x - 18 - 400, zy + 25)
 	zone_sub.size = Vector2(400, 20)
-	boss_box.position = Vector2(maxf(vp.x * 0.5 - 260, 476), 14)
+	boss_box.position = Vector2(clampf(vp.x * 0.5 - 230, 474, vp.x - menu_buttons.size() * 74 - 490), 14)
 	toasts.position = Vector2(vp.x * 0.5 - 320, 110)
 	toasts.size = Vector2(640, 0)
 	banner.position = Vector2(0, vp.y * 0.28)
@@ -347,7 +358,7 @@ func _layout() -> void:
 
 # ------------------------------------------------------------------ Entrées tactiles
 func _input(event: InputEvent) -> void:
-	if player == null or current_panel != null:
+	if player == null or current_panel != null or story_open():
 		return
 	if event is InputEventScreenTouch:
 		var e: InputEventScreenTouch = event
@@ -355,6 +366,14 @@ func _input(event: InputEvent) -> void:
 			for b in menu_buttons:
 				if (b as Control).get_global_rect().has_point(e.position):
 					return
+			if tracker.action_rect().has_point(e.position):
+				tracker.trigger()
+				get_viewport().set_input_as_handled()
+				return
+			if tracker.tracker_rect().has_point(e.position):
+				_open_journal()
+				get_viewport().set_input_as_handled()
+				return
 			var id := _button_at(e.position)
 			if id != "":
 				_btn_touch[e.index] = {"id": id, "start": e.position, "pos": e.position, "aiming": false, "cancel": false}
@@ -588,8 +607,8 @@ const SLOT_ICONS := {"weapon": "sword", "helm": "helm", "chest": "chest", "glove
 	"boots": "boots", "ring": "ring", "amulet": "amulet"}
 
 
-func _open(panel: Control) -> void:
-	close_panel()
+## Relâche joystick et boutons (avant d'ouvrir un panneau ou un dialogue).
+func _release_inputs() -> void:
 	_end_joystick()
 	for k in _btn_touch:
 		buttons[_btn_touch[k]["id"]].held = false
@@ -599,6 +618,38 @@ func _open(panel: Control) -> void:
 		player.hide_aim()
 	cancel_zone.visible = false
 	skill_name_lbl.visible = false
+
+
+# --- Histoire (appelé par Campaign) -------------------------------------------
+func story_open() -> bool:
+	return dialogue.visible or story_screen.visible
+
+
+func can_show_story() -> bool:
+	return visible and current_panel == null and not story_open() and player != null and is_instance_valid(player)
+
+
+func show_dialogue(lines: Array, on_done: Callable) -> void:
+	_release_inputs()
+	get_tree().paused = true
+	dialogue.finished.connect(func(flag: String):
+		get_tree().paused = false
+		on_done.call(flag), CONNECT_ONE_SHOT)
+	dialogue.start(lines)
+
+
+func show_screen(item: Dictionary, on_done: Callable) -> void:
+	_release_inputs()
+	get_tree().paused = true
+	story_screen.finished.connect(func():
+		get_tree().paused = false
+		on_done.call(), CONNECT_ONE_SHOT)
+	story_screen.start(item)
+
+
+func _open(panel: Control) -> void:
+	close_panel()
+	_release_inputs()
 	current_panel = panel
 	var cc := CenterContainer.new()
 	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -973,6 +1024,68 @@ func _fill_talents(content: VBoxContainer) -> void:
 	content.add_child(foot)
 
 
+# --- Journal et carte ---------------------------------------------------------
+func _open_journal(map := false) -> void:
+	var f := _frame("Carte du monde" if map else "Journal", Vector2(1180, 640))
+	var content: VBoxContainer = f[1]
+	var tabs := UiKit.hbox(10)
+	content.add_child(tabs)
+	for t in [["Quêtes", false], ["Carte du monde", true]]:
+		var to_map: bool = t[1]
+		var b := UiKit.button(t[0], func(): _open_journal(to_map), 48, to_map == map)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tabs.add_child(b)
+	if map:
+		var m := WorldMap.new()
+		m.here = Campaign.zone_id
+		m.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		content.add_child(m)
+		content.add_child(UiKit.label("Étoile dorée : quête principale. Étoile bleue : quête secondaire. Cristal : téléporteur découvert.", 16, UiKit.ASH))
+	else:
+		var list := UiKit.vbox(10)
+		if Campaign.finished():
+			list.add_child(UiKit.title("« %s » : campagne terminée" % Story.TITLE, 24, UiKit.GOLD))
+		var active := Campaign.active_quests()
+		for q in active:
+			list.add_child(_quest_card(q))
+		if active.is_empty():
+			list.add_child(UiKit.label("Aucune quête en cours. Des habitants ont besoin d'aide dans les avant-postes.", 19, UiKit.PARCHMENT))
+		var done := Campaign.state()["side_done"].size() as int
+		list.add_child(UiKit.label("Quêtes principales : %d / %d   ·   Quêtes secondaires : %d / %d" % [Campaign.main_index(), Story.MAIN.size(), done, Story.SIDE.size()], 17, UiKit.ASH))
+		content.add_child(UiKit.scroll(list, Vector2(0, 430)))
+	_open(f[0])
+
+
+func _quest_card(q: Dictionary) -> Control:
+	var main := Campaign.is_main(q["id"])
+	var col := UiKit.GOLD if main else Color(0.6, 0.85, 1.0)
+	var pc := PanelContainer.new()
+	pc.add_theme_stylebox_override("panel", UiKit.glow_box(Color(0.08, 0.045, 0.025, 0.92), col.darkened(0.3), Color(col.r, col.g, col.b, 0.1), 10))
+	var v := UiKit.vbox(4)
+	pc.add_child(v)
+	var head := UiKit.hbox(12)
+	v.add_child(head)
+	var t := UiKit.title(q["name"], 24, col)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(t)
+	var kind := "Acte %d · %s" % [int(q["act"]), Story.ACTS[int(q["act"])]["name"]] if main else "Quête secondaire"
+	head.add_child(UiKit.label("%s · Niv. %d" % [kind, int(q["level"])], 17, UiKit.ASH))
+	var d := UiKit.label(q["desc"], 19, UiKit.PARCHMENT)
+	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(d)
+	var step: int = Campaign.progress(q["id"])["step"]
+	for i in mini(step + 1, q["steps"].size() + 1):
+		if i < step:
+			v.add_child(UiKit.label("✓  %s" % q["steps"][i]["text"], 17, UiKit.ASH))
+		else:
+			v.add_child(UiKit.label("▸  %s   (%s)" % [Campaign.step_text(q), GameData.zone_def(Campaign.current_step(q)["zone"])["name"]], 19, UiKit.FLAME))
+	if Campaign.tracked_quest().get("id", "") != q["id"]:
+		v.add_child(UiKit.button("Suivre cette quête", func():
+			Campaign.track(q["id"])
+			_open_journal(), 46))
+	return pc
+
+
 # --- Menu --------------------------------------------------------------------
 func _open_menu() -> void:
 	var f := _frame("Pause", Vector2(560, 520))
@@ -986,7 +1099,7 @@ func _open_menu() -> void:
 		GameState.save_game()
 		Events.notify("Partie sauvegardée", Color(0.6, 1, 0.6))))
 	content.add_child(UiKit.button("Nouveau personnage", func(): _confirm_new()))
-	var help := UiKit.label("PC : ZQSD/WASD, J attaque, 1-2-3 sorts, R ultime,\nEspace roulade, E potion, Tab sac", 15, UiKit.ASH)
+	var help := UiKit.label("PC : ZQSD/WASD, J attaque, 1-2-3 sorts, R ultime,\nEspace roulade, E potion, Tab sac,\nG parler / utiliser, L journal, M carte, F monture", 15, UiKit.ASH)
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	content.add_child(help)
 	_open(f[0])
@@ -1296,6 +1409,16 @@ func show_death(penalty: Dictionary = {}) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if story_open():
+		return
+	if current_panel == null and event.is_action_pressed("interact"):
+		tracker.trigger()
+	for a in [["journal", false], ["map", true]]:
+		if event.is_action_pressed(a[0]):
+			if current_panel:
+				close_panel()
+			else:
+				_open_journal(a[1])
 	if event.is_action_pressed("inventory"):
 		if current_panel:
 			close_panel()

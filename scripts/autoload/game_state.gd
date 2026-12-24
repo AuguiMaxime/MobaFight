@@ -17,9 +17,11 @@ var dungeons_cleared: int = 0
 var next_item_id: int = 1
 var resources: Dictionary = {"wood": 0, "ore": 0, "herb": 0}
 var discovered: Array = []          # zones dont l'avant-poste (téléporteur) est découvert
+var campaign: Dictionary = {}       # avancement de l'histoire (géré par Campaign)
 
 
 func _ready() -> void:
+	campaign = Campaign.fresh_state()
 	load_game()
 
 
@@ -43,6 +45,8 @@ func new_character(cid: String) -> void:
 	next_item_id = 1
 	resources = {"wood": 0, "ore": 0, "herb": 0}
 	discovered = []
+	campaign = Campaign.fresh_state()
+	Campaign.reset_session()
 	# Arme de départ
 	var weapon := ItemFactory.create_item(1, 0, "weapon")
 	equipment["weapon"] = weapon
@@ -384,7 +388,7 @@ func to_dict() -> Dictionary:
 	return {"class_id": class_id, "level": level, "xp": xp, "gold": gold, "fragments": fragments,
 		"potions": potions, "inventory": inventory, "equipment": equipment, "stash": stash, "talents": talents,
 		"max_difficulty": max_difficulty, "dungeons_cleared": dungeons_cleared, "next_item_id": next_item_id,
-		"resources": resources, "discovered": discovered}
+		"resources": resources, "discovered": discovered, "campaign": campaign}
 
 
 func save_game() -> void:
@@ -431,6 +435,7 @@ func load_game() -> void:
 	for z in d.get("discovered", []):
 		if GameData.ZONES.has(str(z)):
 			discovered.append(str(z))
+	campaign = Campaign.sanitize(d.get("campaign"))
 
 
 func delete_character() -> void:

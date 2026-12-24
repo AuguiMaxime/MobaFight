@@ -32,6 +32,8 @@ var boss_pos := Vector3.INF
 var boss: Boss
 var _boss_respawn := 0.0
 var _gather_ring: MeshInstance3D
+var quest_spots: Array = []       # points réservés aux quêtes (0-5 principales, 6-9 secondaires)
+var quest_arena := Vector3.INF    # clairière des boss et des donjons de l'histoire
 var arrive_pos := Vector3.INF     # retour d'une faille instable
 # Événements limités et failles (portails de donjon temporaires)
 var event: Dictionary = {}        # {type, pos, time, started, wave, enemies, nodes}
@@ -232,6 +234,38 @@ func _layout_pois() -> void:
 			var p := _free_spot(5.0, 8.0)
 			_pois.append([p, 2.5])
 			nodes.append({"pos": p, "kind": k, "ready": true, "respawn": 0.0, "progress": 0.0})
+	_layout_quests()
+
+
+## Lieux des quêtes : un tirage à part, pour ne pas déplacer le reste de la zone.
+func _layout_quests() -> void:
+	var saved := _rng
+	_rng = RandomNumberGenerator.new()
+	_rng.seed = int(zdef.get("seed", 1)) + 77
+	quest_arena = _best_spot(20.0, 10.0)
+	_pois.append([quest_arena, 11.0])
+	for i in 10:
+		var p := _best_spot(9.0, 3.5)
+		_pois.append([p, 3.5])
+		quest_spots.append(p)
+	_rng = saved
+
+
+## Endroit le plus dégagé parmi un échantillon (contrairement à _free_spot, ne renonce jamais).
+func _best_spot(margin: float, radius: float) -> Vector3:
+	var best := Vector3.ZERO
+	var best_gap := -INF
+	for attempt in 120:
+		var p := Vector3(_rng.randf_range(-HALF + margin, HALF - margin), 0, _rng.randf_range(-HALF + margin, HALF - margin))
+		var gap := INF
+		for poi in _pois:
+			gap = minf(gap, Combat.flat_dist(p, poi[0]) - float(poi[1]) - radius)
+		if gap > best_gap:
+			best_gap = gap
+			best = p
+		if gap > 6.0:
+			break
+	return best
 
 
 # ------------------------------------------------------------------ Routes
@@ -243,6 +277,7 @@ func _build_roads() -> void:
 		_road(hub, dungeon_pos)
 	if boss_pos != Vector3.INF:
 		_road(_nearest_road_point(boss_pos), boss_pos, ROAD_WIDTH * 0.7)
+	_road(_nearest_road_point(quest_arena), quest_arena, ROAD_WIDTH * 0.7)
 	# Sentiers secondaires vers la moitié des camps.
 	for i in camps.size():
 		if i % 2 == 0:
@@ -508,8 +543,9 @@ func _spawn_camp(c: Dictionary) -> void:
 	for i in count:
 		var a := TAU * i / count + _rng.randf_range(-0.3, 0.3)
 		var pos := p + Vector3(cos(a), 0, sin(a)) * _rng.randf_range(2.0, 3.5) + Vector3(0, 0.5, 0)
-		var e := Enemy.new()
-		e.setup(_pick_enemy(), int(c["level"]), 0, i == elite_idx)
+		var kind := _pick_enemy()
+		var e := SpecialEnemy.make(kind)
+		e.setup(kind, int(c["level"]), 0, i == elite_idx)
 		e.position = pos
 		e.rotation.y = _rng.randf() * TAU
 		e.home = p
@@ -536,6 +572,7 @@ func _on_enemy_died(a: Actor) -> void:
 	var e := a as Enemy
 	if e == null:
 		return
+	Events.enemy_killed.emit(e)
 	# Moins d'XP sur les monstres bien plus faibles que le joueur.
 	var gap := GameState.level - e.level
 	var xp_mult := 1.0 if gap <= 2 else maxf(0.15, 1.0 - 0.25 * (gap - 2))
@@ -545,6 +582,11 @@ func _on_enemy_died(a: Actor) -> void:
 	if randf() < 0.55 or e.is_elite:
 		var g := int((3 + e.level * 2) * randf_range(0.7, 1.3) * (4.0 if e.is_elite else 1.0))
 		LootDrop.drop_gold(self, pos, g)
+	if e is StoryBoss:
+		LootDrop.drop_gold(self, pos, int((40 + e.level * 12) * randf_range(0.9, 1.2)))
+		for i in 3:
+			LootDrop.drop_item(self, pos, ItemFactory.random_item(e.level + 1, 2.5, 2 if i == 0 else 1))
+		return
 	if e.is_boss:
 		# Boss du monde : gros butin, ressources, et retour dans 5 minutes.
 		LootDrop.drop_gold(self, pos, int((40 + e.level * 12) * randf_range(0.9, 1.2)))
@@ -828,7 +870,7 @@ func _spawn_boss() -> void:
 
 ## Utilisé par le boss pour invoquer des serviteurs.
 func spawn_enemy(kind: String, pos: Vector3, elite: bool) -> Enemy:
-	var e := Enemy.new()
+	var e := SpecialEnemy.make(kind)
 	e.setup(kind, int(zdef["level"]) + 2, 0, elite)
 	e.position = pos
 	add_child(e)
@@ -1095,6 +1137,7 @@ func _process(delta: float) -> void:
 		if alive_n == 0 and not c["cleared"]:
 			c["cleared"] = true
 			c["respawn"] = CAMP_RESPAWN
+			Events.camp_cleared.emit(zone_id)
 			Events.notify("Camp nettoyé", Color(1, 0.8, 0.4))
 		if c["cleared"]:
 			c["respawn"] -= delta
@@ -1217,9 +1260,10 @@ func _horde_wave() -> void:
 	for i in count:
 		var a := TAU * i / count
 		var sp := p + Vector3(cos(a), 0, sin(a)) * 8.0 + Vector3(0, 0.5, 0)
-		var e := Enemy.new()
+		var kind := _pick_enemy()
+		var e := SpecialEnemy.make(kind)
 		var lvl := int(round(lerpf(zdef["level"], zdef["max_level"], 0.6)))
-		e.setup(_pick_enemy(), lvl, 0, w == HORDE_WAVES and i == 0)
+		e.setup(kind, lvl, 0, w == HORDE_WAVES and i == 0)
 		e.position = sp
 		e.aggro = true
 		e.home = p
