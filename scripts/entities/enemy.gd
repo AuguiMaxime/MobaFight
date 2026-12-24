@@ -52,7 +52,9 @@ func _ready() -> void:
 	setup_body(0.45 * sc, 1.8 * sc)
 	idle_anim = "Idle"
 	run_anim = "Running_A" if move_speed > 4.0 else "Walking_D_Skeletons"
-	var m := ModelUtil.instance(GameData.SKELETON_DIR + kdef["model"])
+	var m := _make_model()
+	if kdef.has("hero") and run_anim == "Walking_D_Skeletons":
+		run_anim = "Walking_A"   # les humains n'ont pas la marche des squelettes
 	if m:
 		if kdef.has("tint"):
 			ModelUtil.tint(m, kdef["tint"])
@@ -76,6 +78,16 @@ func _ready() -> void:
 	if dummy:
 		targetable = true
 		run_anim = idle_anim
+
+
+## Modèle de l'ennemi : squelette par défaut, ou modèle de héros pour les humains (« hero »).
+func _make_model() -> Node3D:
+	if not kdef.has("hero"):
+		return ModelUtil.instance(GameData.SKELETON_DIR + kdef["model"])
+	var m := ModelUtil.instance(GameData.HERO_DIR + kdef["hero"])
+	if m:
+		ModelUtil.show_only_weapons(m, kdef.get("nodes", []))
+	return m
 
 
 func _physics_process(delta: float) -> void:
@@ -240,7 +252,10 @@ func die(killer: Actor) -> void:
 	var tw := create_tween()
 	tw.tween_interval(0.9)
 	tw.tween_callback(func():
-		Fx.bones_burst(global_position, model_scale)
+		if kdef.has("hero"):
+			Fx.smoke(global_position + Vector3(0, 0.4, 0), 8, 0.8, Color(0.4, 0.38, 0.38))
+		else:
+			Fx.bones_burst(global_position, model_scale)
 		if model:
 			model.visible = false)
 	tw.tween_interval(0.3)

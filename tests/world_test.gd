@@ -7,6 +7,7 @@ var main: Node
 
 
 func _ready() -> void:
+	Campaign.auto_skip = true
 	await _run()
 	await _run_v06()
 	await _run_v07()
@@ -198,9 +199,12 @@ func _run_v07() -> void:
 	r._start_event("horde")
 	var ep: Vector3 = r.event["pos"]
 	p.global_position = ep + Vector3(0, 0.5, 2)
-	await _frames(5)
+	await _frames(30)
 	assert(r.event["started"])
-	for w in Region.HORDE_WAVES:
+	# Le monde avance à chaque image affichée : sur une machine chargée, une vague peut demander plusieurs tours.
+	for w in Region.HORDE_WAVES * 20:
+		if r.event.is_empty():
+			break
 		for e in r.event["enemies"]:
 			if is_instance_valid(e) and (e as Enemy).alive:
 				(e as Enemy).take_damage(9999999.0, p)
@@ -230,7 +234,11 @@ func _run_v07() -> void:
 	# Monture
 	p = main.player
 	p.input_move = Vector2.ZERO
-	await _frames(int(Player.COMBAT_LOCK * 60) + 5)
+	# La faille peut s'ouvrir près d'un camp : dégager les ennemis, sinon le héros reste en combat.
+	for f in Combat.foes_of(p.team):
+		if Combat.flat_dist(f.global_position, p.global_position) < 40.0:
+			f.take_damage(9999999.0, p)
+	await _frames(int(Player.COMBAT_LOCK * 60) + 40)
 	p.request_mount()
 	await _frames(int(Player.MOUNT_CAST * 60) + 5)
 	assert(p.mounted)

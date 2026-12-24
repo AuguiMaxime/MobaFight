@@ -6,6 +6,8 @@ var cls := "mage"
 
 
 func _ready() -> void:
+	Campaign.auto_skip = true
+	Campaign.auto_skip = true
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("class="):
 			cls = a.substr(6)

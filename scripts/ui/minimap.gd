@@ -139,6 +139,12 @@ func _draw_region(r: Rect2) -> void:
 		var kp: Vector2 = to_map.call(c["pos"])
 		if r.grow(-4).has_point(kp) and Combat.flat_dist(center, c["pos"]) < 30.0:
 			Icons.draw(self, "coin", kp, 4.5, Color(1, 0.85, 0.3))
+	# Objectif de la quête suivie
+	var goal := Campaign.guide()
+	if not goal.is_empty():
+		var qp: Vector2 = (to_map.call(goal["pos"]) as Vector2).clamp(Vector2(9, 9), size - Vector2(9, 9))
+		draw_circle(qp, 9.0, Color(0.05, 0.03, 0.02, 0.9))
+		Icons.draw(self, "star", qp, 9.0, Color(1.0, 0.82, 0.35))
 	if is_instance_valid(player):
 		var pp := size * 0.5
 		var fwd := Vector2(sin(player.rotation.y), cos(player.rotation.y))

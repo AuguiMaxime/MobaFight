@@ -7,6 +7,7 @@ var shoot := true
 
 
 func _ready() -> void:
+	Campaign.auto_skip = true
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("class="):
 			classes = [a.substr(6)]

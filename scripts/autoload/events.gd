@@ -12,6 +12,9 @@ signal player_died
 signal dungeon_exit_reached
 signal gold_changed
 signal screen_flash(color: Color)
+signal enemy_killed(enemy: Enemy)
+signal camp_cleared(zone_id: String)
+signal quest_completed(quest_name: String)
 
 
 func _ready() -> void:
@@ -42,6 +45,9 @@ func _setup_input() -> void:
 	_add_key("potion", [KEY_E, KEY_5])
 	_add_key("inventory", [KEY_TAB, KEY_C])
 	_add_key("mount", [KEY_F, KEY_6])
+	_add_key("interact", [KEY_G, KEY_7])
+	_add_key("journal", [KEY_L])
+	_add_key("map", [KEY_M])
 
 
 func notify(text: String, color: Color = Color.WHITE) -> void:

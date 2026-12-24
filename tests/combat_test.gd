@@ -6,6 +6,7 @@ var main: Node
 
 
 func _ready() -> void:
+	Campaign.auto_skip = true
 	await _run()
 	print("COMBAT TEST OK")
 	get_tree().quit()

@@ -19,6 +19,8 @@ var base_level := 0          # niveau minimal (donjon d'une zone de haut niveau)
 var bonus_loot := 1.0        # donjon instable : meilleur butin
 var title := "Crypte du Roi squelette"
 var room_bonus := 0
+var story: Dictionary = {}   # étape de campagne : boss, nombre de salles, ambiance
+var theme: Dictionary = {}   # teintes et ennemis (Story.THEMES)
 
 
 func level() -> int:
@@ -32,7 +34,8 @@ func _init(p_seed: int = 0, p_difficulty: int = 0) -> void:
 
 func _ready() -> void:
 	_rng.seed = dungeon_seed
-	var room_count := 7 + difficulty + room_bonus
+	theme = Story.THEMES[story.get("theme", "crypte")] if not story.is_empty() else {}
+	var room_count := int(story["rooms"]) if not story.is_empty() else 7 + difficulty + room_bonus
 	gen.generate(dungeon_seed, room_count)
 	_build_geometry()
 	_populate()
@@ -67,7 +70,7 @@ func _build_geometry() -> void:
 		var use_dirt: bool = gen.floor_tiles[tile] == "corridor" or _rng.randf() < 0.12
 		var ft := _place(dirt_scene if use_dirt else floor_scene, pos, 0.0)
 		if ft:
-			ModelUtil.tint_shared(ft, "dirt" if use_dirt else "tile", Color(0.72, 0.64, 0.62))
+			ModelUtil.tint_shared(ft, "dirt" if use_dirt else "tile", theme.get("tile", Color(0.72, 0.64, 0.62)))
 		# Murs sur les bords sans voisin.
 		var sides := [[Vector2i(0, -1), Vector3(0, 0, -2), 0.0, true],
 			[Vector2i(0, 1), Vector3(0, 0, 2), 0.0, false],
@@ -78,18 +81,20 @@ func _build_geometry() -> void:
 				continue
 			var wpos: Vector3 = pos + s[1]
 			var w := _place(wall_scene, wpos, s[2])
+			if w and not theme.is_empty():
+				ModelUtil.tint_shared(w, "wall", Color(theme["tile"]).lerp(Color.WHITE, 0.35))
 			if w and not s[3]:
 				# Murs côté caméra abaissés pour garder la vue dégagée.
 				w.scale = Vector3(1, 0.25, 1)
 			_add_wall_collision(wpos, s[2])
 			if s[0] == Vector2i(0, -1) and gen.floor_tiles[tile] == "room" and _rng.randf() < 0.3:
 				_place(torch_scene, wpos + Vector3(0, 2.2, 0.5), 0.0)
-				Props.flame(self, wpos + Vector3(0, 3.05, 0.75), 0.55, Color(1.0, 0.55, 0.15), true)
+				Props.flame(self, wpos + Vector3(0, 3.05, 0.75), 0.55, theme.get("fire", Color(1.0, 0.55, 0.15)), true)
 	# Lumière d'ambiance par salle (faible) + braseros.
 	for r in gen.rooms:
 		var center := gen.room_center(r)
 		var l := OmniLight3D.new()
-		l.light_color = Color(0.85, 0.55, 0.4) if r != gen.boss_room else Color(0.9, 0.3, 0.25)
+		l.light_color = theme.get("light", Color(0.85, 0.55, 0.4)) if r != gen.boss_room else Color(0.9, 0.3, 0.25)
 		l.light_energy = 0.7
 		l.omni_range = 15.0
 		l.position = center + Vector3(0, 7, 0)
@@ -99,9 +104,9 @@ func _build_geometry() -> void:
 				Props.brazier(self, center + p, 1.15, Color(1.0, 0.35, 0.1))
 		else:
 			var side := 1.0 if _rng.randf() < 0.5 else -1.0
-			Props.brazier(self, center + Vector3(5.0 * side, 0, -5.0), 1.0)
+			Props.brazier(self, center + Vector3(5.0 * side, 0, -5.0), 1.0, theme.get("fire", Color(1.0, 0.5, 0.15)))
 			if _rng.randf() < 0.6:
-				Props.brazier(self, center + Vector3(-5.0 * side, 0, 5.0), 1.0)
+				Props.brazier(self, center + Vector3(-5.0 * side, 0, 5.0), 1.0, theme.get("fire", Color(1.0, 0.5, 0.15)))
 
 
 func _scene(file: String) -> PackedScene:
@@ -158,8 +163,8 @@ func _populate() -> void:
 		if r == gen.start_room:
 			continue
 		if r == gen.boss_room:
-			boss = Boss.new()
-			boss.setup("skeleton_king", lvl + 1, difficulty)
+			boss = StoryBoss.new() if not story.is_empty() else Boss.new()
+			boss.setup(story.get("boss", "skeleton_king"), lvl + 1, difficulty)
 			boss.position = center + Vector3(0, 0.5, 0)
 			add_child(boss)
 			boss.died.connect(_on_enemy_died)
@@ -191,19 +196,20 @@ func _populate() -> void:
 
 
 func _pick_enemy() -> String:
+	var weights: Dictionary = theme.get("enemies", ENEMY_WEIGHTS)
 	var total := 0.0
-	for k in ENEMY_WEIGHTS:
-		total += ENEMY_WEIGHTS[k]
+	for k in weights:
+		total += weights[k]
 	var x := _rng.randf() * total
-	for k in ENEMY_WEIGHTS:
-		x -= ENEMY_WEIGHTS[k]
+	for k in weights:
+		x -= weights[k]
 		if x <= 0.0:
 			return k
 	return "minion"
 
 
 func spawn_enemy(kind: String, pos: Vector3, elite: bool) -> Enemy:
-	var e := Enemy.new()
+	var e := SpecialEnemy.make(kind)
 	e.setup(kind, level(), difficulty, elite)
 	e.position = pos
 	e.rotation.y = randf() * TAU
@@ -216,6 +222,7 @@ func _on_enemy_died(a: Actor) -> void:
 	var e := a as Enemy
 	if e == null:
 		return
+	Events.enemy_killed.emit(e)
 	GameState.add_xp(e.xp_value)
 	var diff: Dictionary = GameData.DIFFICULTIES[difficulty]
 	var loot_mult: float = float(diff["loot"]) * bonus_loot
@@ -274,14 +281,14 @@ func _on_boss_defeated() -> void:
 	portal.add_child(pl)
 	var lbl := Label3D.new()
 	lbl.font = UiKit.title_bold
-	lbl.text = "Retour en ville"
+	lbl.text = "Sortie"
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.font_size = 48
 	lbl.outline_size = 12
 	lbl.pixel_size = 0.008
 	lbl.position = Vector3(0, 3.2, 0)
 	portal.add_child(lbl)
-	Events.notify("Le Roi squelette est vaincu ! Un portail s'ouvre.", Color(0.5, 0.9, 1.0))
+	Events.notify("%s : vaincu ! Un portail s'ouvre." % boss.display_name, Color(0.5, 0.9, 1.0))
 
 
 func _process(_delta: float) -> void:

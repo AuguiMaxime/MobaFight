@@ -7,6 +7,7 @@ var main: Node
 
 
 func _ready() -> void:
+	Campaign.auto_skip = true
 	await _run()
 	print("SMOKE TEST OK")
 	get_tree().quit()
