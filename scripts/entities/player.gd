@@ -44,6 +44,8 @@ var _attack_was_held := false
 var _action_serial := 0         # invalide la frappe en attente si l'action est annulée
 var _action_kind := ""          # "attack" ou "skill" : action en cours
 var _cancelable := false        # la frappe est partie : la fin d'animation peut être annulée
+var _commit_t := 0.0            # saut ou salto en cours : le mouvement ne coupe pas le geste
+var _flinch_cd := 0.0
 var _since_dash := 99.0
 var _trail_t := 0.0
 var _dodge_text_cd := 0.0
@@ -77,6 +79,7 @@ func _ready() -> void:
 		ModelUtil.show_only_weapons(m, wdef["nodes"])
 		ModelUtil.tint(m, cdef["tint"])
 	idle_anim = wdef.get("idle", "Idle")
+	anim_set = class_id
 	set_model(m, 1.0)
 	slots = [wdef["attack"]] + wdef["skills"] + [cdef["ultimate"]]
 	refresh_stats(true)
@@ -177,7 +180,7 @@ func _mount_up() -> void:
 	if model:
 		model.position.y = 0.55
 	current_anim = ""
-	play_anim(idle_anim)
+	play_anim(clip("ride", idle_anim))
 	Fx.flash(global_position + Vector3(0, 1.0, 0), Color(1.0, 0.6, 0.25), 2.5, 0.25)
 	Fx.smoke(global_position, 6, 0.8, Color(0.5, 0.4, 0.35))
 
@@ -197,18 +200,26 @@ func dismount() -> void:
 
 func update_locomotion_anim(moving: bool) -> void:
 	if mounted:
-		play_anim(idle_anim)
+		play_anim(clip("ride", idle_anim))
 		return
 	super.update_locomotion_anim(moving)
 
 
-func on_damaged(_amount: float, _source: Actor) -> void:
+func on_damaged(_amount: float, source: Actor) -> void:
 	_combat_t = COMBAT_LOCK
 	if mounted:
 		dismount()
 		Events.notify("Désarçonné !", Color(1, 0.5, 0.3))
-	if anim and action_lock <= 0.0 and randf() < 0.3:
-		play_anim("Hit_A", 0.05, 1.5, 0.2)
+	# Tressaille dans le sens du coup, sans jamais bloquer les commandes.
+	var busy := current_anim == _action_anim and anim != null and anim.is_playing() and not _action_anim.contains("/hit_")
+	if action_lock <= 0.0 and alive and _flinch_cd <= 0.0 and not busy and not (upper and upper.is_playing()):
+		_flinch_cd = 0.25
+		var c := hit_clip(source)
+		if Vector2(velocity.x, velocity.z).length() > 0.5:
+			if upper and clip(c) != "":
+				upper.play(anim.get_animation(clip(c)), 0.0, 1.0, 0.16)
+		else:
+			play_action(c)
 
 
 func _on_level_up(_lvl: int) -> void:
@@ -260,12 +271,15 @@ func _physics_process(delta: float) -> void:
 	_attack_was_held = held
 	_attack_buffer = maxf(0.0, _attack_buffer - delta)
 	_since_dash += delta
+	_commit_t = maxf(0.0, _commit_t - delta)
+	_flinch_cd = maxf(0.0, _flinch_cd - delta)
 	var wants_attack := held or _attack_buffer > 0.0
 	if mounted and (wants_attack or not _queued.is_empty()):
 		dismount()
 
 	# Annulation d'animation : une fois la frappe partie, bouger ou lancer un sort coupe la fin.
-	if _cancelable and action_lock > 0.0 and (move.length() > 0.3 or not _queued.is_empty()) and _pending_skill != "whirlwind":
+	if _cancelable and _commit_t <= 0.0 and action_lock > 0.0 and (move.length() > 0.3 or not _queued.is_empty()) and _pending_skill != "whirlwind":
+		carry_action()   # le bras finit son geste pendant que les jambes repartent
 		action_lock = 0.0
 		_cancelable = false
 
@@ -420,6 +434,7 @@ func _cast(sid: String, aim, anim_time: float) -> void:
 	var anim_name: String = def.get("anim", "")
 	var extra := {}
 	var is_attack: bool = sid == slots[0]
+	var action_clip := sid
 	if is_attack:
 		# Combo en 3 coups : le 3e frappe plus fort et repousse.
 		if _combo_timer <= 0.0:
@@ -427,13 +442,17 @@ func _cast(sid: String, aim, anim_time: float) -> void:
 		var combo: Array = wdef.get("combo", [])
 		if not combo.is_empty():
 			anim_name = combo[_combo % combo.size()]
-		extra["flip"] = _combo % 2 == 1
+		extra["flip"] = _combo % 3 == 1
+		action_clip = "atk%d" % (_combo % 3 + 1)
+		extra["overhead"] = _combo % 3 == 2   # 3e coup : frappe de haut en bas
 		if _combo % 3 == 2:
 			bonus *= 1.5
 			extra["finisher"] = true
 			extra["knock"] = 11.0
 		if _since_dash <= DASH_STRIKE_WINDOW:
 			# Frappe éclair : attaque enchaînée juste après un dash.
+			action_clip = "dash_atk"
+			extra["overhead"] = false
 			bonus *= 1.4
 			extra["finisher"] = true
 			extra["knock"] = maxf(float(extra.get("knock", 0.0)), 9.0)
@@ -474,8 +493,18 @@ func _cast(sid: String, aim, anim_time: float) -> void:
 	var serial := _action_serial
 	_action_kind = "attack" if is_attack else "skill"
 	_cancelable = false
-	current_anim = ""   # force la relance de l'animation (enchaînement du combo)
-	play_anim(anim_name, 0.05, spd, lock)
+	_commit_t = 0.0
+	if clip(action_clip) != "":
+		# Geste sur mesure : les dégâts partent exactement à l'image de l'impact.
+		spd = maxf(1.0, float(def.get("interval", 1.0)) / maxf(anim_time, 0.1)) if is_attack else 1.0
+		hit_delay = float(clip_meta(action_clip, "strike", hit_delay))
+		if not (def.has("duration") and def["type"] == "self_area"):
+			lock = float(clip_meta(action_clip, "lock", lock)) / spd
+		_commit_t = float(clip_meta(action_clip, "commit", 0.0)) / spd
+		play_action(action_clip, lock, spd, 0.03, def.get("color", Color(1.0, 0.85, 0.6)))
+	else:
+		current_anim = ""   # force la relance de l'animation (enchaînement du combo)
+		play_anim(anim_name, 0.05, spd, lock)
 	if hit_delay > 0.0:
 		var t := get_tree().create_timer(hit_delay / spd * 1.0, false)
 		t.timeout.connect(func():
@@ -528,8 +557,10 @@ func request_dash() -> void:
 	start_dash(dir, DASH_DIST, DASH_TIME, false)
 	invuln_time = maxf(invuln_time, DASH_IFRAMES)
 	_since_dash = -DASH_TIME
-	current_anim = ""
-	play_anim("Dodge_Forward", 0.03, 2.0, DASH_TIME)
+	_commit_t = 0.0
+	if not play_action("dash", DASH_TIME, 1.0, 0.03):
+		current_anim = ""
+		play_anim("Dodge_Forward", 0.03, 2.0, DASH_TIME)
 	jump_arc(0.18, DASH_TIME)
 	Fx.smoke(global_position, 4, 0.4, Color(0.55, 0.5, 0.45))
 	Fx.particles(global_position + Vector3(0, 0.6, 0), {"amount": 14, "life": 0.3, "speed": 1.0, "tex": "soft",

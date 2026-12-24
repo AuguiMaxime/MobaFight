@@ -7,6 +7,7 @@ var _spin_cd := 4.0
 var _summoned := false
 var _enraged := false
 var _announced := false
+var _swing_n := 0
 
 
 func _ready() -> void:
@@ -34,7 +35,8 @@ func ai_move(delta: float) -> Vector3:
 		move_speed *= 1.35
 		interval *= 0.8
 		Events.notify("%s entre en rage !" % display_name, Color(1, 0.3, 0.2))
-		play_anim("Taunt", 0.1, 1.0, 1.2)
+		if not play_action("roar", 1.2, 1.0, 0.1):
+			play_anim("Taunt", 0.1, 1.0, 1.2)
 		Fx.explosion(global_position, 3.0, Color(1, 0.25, 0.05), 1.5)
 		var fire := Fx.particles(Vector3.ZERO, {"one_shot": false, "attach": true, "amount": 40, "life": 0.8,
 			"speed": 1.5, "tex": "flame", "color": Color(1.0, 0.3, 0.05), "size": 1.2, "size_min": 0.5,
@@ -65,19 +67,23 @@ func _swing() -> void:
 	var center := global_position + forward() * 2.2
 	var r := 2.6
 	Fx.telegraph(Vector3(center.x, 0, center.z), r, Color(1, 0.2, 0.1), 0.7)
-	play_anim("2H_Melee_Attack_Chop", 0.1, 1.0, 1.0)
+	_swing_n += 1
+	if not play_action("swing%d" % (_swing_n % 2 + 1), 1.0, 1.0, 0.12, Color(1.0, 0.4, 0.2)):
+		play_anim("2H_Melee_Attack_Chop", 0.1, 1.0, 1.0)
 	_delayed_hit(0.7, center, r, 1.0, {})
 
 
 func _slam() -> void:
 	var r := 6.0
 	Fx.telegraph(Vector3(global_position.x, 0, global_position.z), r, Color(1, 0.1, 0.1), 1.2)
-	play_anim("2H_Melee_Attack_Slice", 0.1, 0.8, 1.5)
+	if not play_action("slam", 1.5, 1.0, 0.12, Color(1.0, 0.3, 0.1)):
+		play_anim("2H_Melee_Attack_Slice", 0.1, 0.8, 1.5)
 	_delayed_hit(1.2, global_position, r, 1.8, {"stun": 0.6})
 
 
 func _spin() -> void:
-	play_anim("2H_Melee_Attack_Spinning", 0.1, 1.0, 3.0)
+	if not play_action("spin", 3.0, 1.0, 0.1, Color(1.0, 0.3, 0.1)):
+		play_anim("2H_Melee_Attack_Spinning", 0.1, 1.0, 3.0)
 	var z := Zone.new()
 	z.team = team
 	z.source = self
@@ -95,7 +101,8 @@ func _spin() -> void:
 
 
 func _summon_minions() -> void:
-	play_anim("Taunt", 0.1, 1.0, 1.5)
+	if not play_action("summon", 1.5, 1.0, 0.1):
+		play_anim("Taunt", 0.1, 1.0, 1.5)
 	Events.notify("%s appelle ses serviteurs !" % display_name, Color(1, 0.5, 0.2))
 	var dungeon := get_parent()
 	for i in 4:

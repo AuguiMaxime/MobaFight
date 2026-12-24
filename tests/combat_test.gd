@@ -77,6 +77,7 @@ func _run() -> void:
 	await _frames(60)
 	# Titube : une frappe interrompt l'attaque ennemie
 	if e.alive:
+		e.is_elite = false   # une élite encaisse sans tituber
 		e._start_attack()
 		var s0: int = e._attack_serial
 		e.take_damage(1.0, p)

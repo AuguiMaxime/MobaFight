@@ -23,7 +23,14 @@ static func execute(caster: Actor, skill_id: String, dir: Vector3, point: Vector
 			var length: float = def.get("range", 2.5)
 			var angle: float = def.get("angle", 100.0)
 			var flip: bool = extra.get("flip", false)
-			Fx.slash(origin, dir, length * 1.05, angle, color, flip)
+			if extra.get("overhead", false):
+				var g := origin + dir * length * 0.6
+				Fx.shockwave(g, length * 0.75, color, 0.3)
+				Fx.ground_crack(g, length * 0.6, color, 0.7)
+				Fx.sparks(g + Vector3(0, 0.2, 0), color, 14, 8.0)
+				Fx.smoke(g, 4, 0.6, Color(0.45, 0.4, 0.35))
+			else:
+				Fx.slash(origin, dir, length * 1.05, angle, color, flip)
 			if def.has("cd"):
 				# Sort de mêlée : onde au sol + éclats
 				Fx.shockwave(origin + dir * length * 0.5, length * 0.7, color, 0.35)

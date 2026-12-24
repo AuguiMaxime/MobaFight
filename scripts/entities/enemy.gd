@@ -60,7 +60,10 @@ func _ready() -> void:
 			ModelUtil.attach(m, ModelUtil.RIGHT_HAND, GameData.SKELETON_DIR + kdef["weapon"])
 		if kdef.has("offhand"):
 			ModelUtil.attach(m, ModelUtil.LEFT_HAND, GameData.SKELETON_DIR + kdef["offhand"])
+	anim_set = _pick_anim_set()
 	set_model(m, sc)
+	if anim_set != "":
+		run_anim = clip("run" if move_speed > 4.0 else "walk", run_anim)
 	if is_elite:
 		var aura := Fx.disc(0.9 * sc, Color(1.0, 0.45, 0.1), 0.45)
 		aura.position = Vector3(0, 0.06, 0)
@@ -76,6 +79,20 @@ func _ready() -> void:
 	if dummy:
 		targetable = true
 		run_anim = idle_anim
+
+
+## Famille d'animations : « anims » dans GameData.ENEMIES, sinon déduite de l'arme.
+func _pick_anim_set() -> String:
+	if kdef.has("anims"):
+		return kdef["anims"]
+	var w: String = kdef.get("weapon", "")
+	if is_boss:
+		return "boss_witch" if w.contains("Staff") else ("boss_swift" if w.contains("Blade") else "boss")
+	if w.contains("Staff") or (w == "" and ranged):
+		return "staff"
+	if w.contains("Axe"):
+		return "axe"
+	return "rogue" if String(kdef.get("model", "")).contains("Rogue") else "blade"
 
 
 func _physics_process(delta: float) -> void:
@@ -166,7 +183,11 @@ func _start_attack() -> void:
 	_attack_serial += 1
 	var serial := _attack_serial
 	var windup := 0.5 if ranged else 0.48
-	if ranged:
+	var atk := "atk1" if randf() < 0.6 else "atk2"
+	if clip(atk) != "":
+		var strike := maxf(0.05, float(clip_meta(atk, "strike", windup)))
+		play_action(atk, float(clip_meta(atk, "lock", 0.75)) * windup / strike, strike / windup, 0.1, kdef.get("color", Color(1.0, 0.45, 0.25)))
+	elif ranged:
 		play_anim("Spellcast_Shoot", 0.1, 1.0, 0.75)
 	else:
 		play_anim("1H_Melee_Attack_Chop", 0.1, 1.1, 0.75)
@@ -198,6 +219,8 @@ func on_damaged(_amount: float, source: Actor) -> void:
 		if source:
 			_target = source
 	if is_boss or dummy:
+		if dummy and play_action(hit_clip(source), 0.2, 1.0, 0.02):
+			return
 		if dummy and anim:
 			current_anim = ""
 			play_anim("Hit_A", 0.03, 1.6, 0.2)
@@ -210,6 +233,12 @@ func on_damaged(_amount: float, source: Actor) -> void:
 		_poise = 0.0
 	_attack_serial += 1
 	_attack_cd = maxf(_attack_cd, 0.35)
+	if _airborne:
+		return
+	if trail:
+		trail.stop()
+	if play_action(hit_clip(source), 0.22, 1.0, 0.02):
+		return
 	if anim:
 		current_anim = ""
 		play_anim("Hit_A" if randf() < 0.5 or not anim.has_animation("Hit_B") else "Hit_B", 0.03, 1.7, 0.22)
@@ -238,7 +267,7 @@ func die(killer: Actor) -> void:
 	if is_elite or is_boss:
 		Fx.explosion(global_position, 2.0 if is_elite else 4.0, Color(1.0, 0.5, 0.15), 1.2)
 	var tw := create_tween()
-	tw.tween_interval(0.9)
+	tw.tween_interval(1.7 if is_boss and anim_set != "" else 0.9)
 	tw.tween_callback(func():
 		Fx.bones_burst(global_position, model_scale)
 		if model:

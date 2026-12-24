@@ -65,6 +65,7 @@ func _ready() -> void:
 			ModelUtil.tint(m, def.get("tint", Color(1, 1, 1)))
 			if def.has("weapon"):
 				ModelUtil.attach(m, ModelUtil.RIGHT_HAND, GameData.SKELETON_DIR + def["weapon"])
+		anim_set = "boss" if def.has("weapon") else "blade"
 		set_model(m, sc)
 	add_hp_bar(0.8 * sc, 1.9 * sc, Color(0.3, 0.9, 0.3))
 	if def.has("fx"):
@@ -147,18 +148,32 @@ func _physics_process(delta: float) -> void:
 		model.position.y = absf(sin(_bob)) * (0.12 if moving else 0.02)
 
 
+const STRIKE := 0.2    # délai entre l'élan et l'impact
+
+
 func _attack(target: Actor) -> void:
+	if anim_set == "":
+		if model:
+			var tw := create_tween()
+			tw.tween_property(model, "position:z", 0.4, 0.1)
+			tw.tween_property(model, "position:z", 0.0, 0.15)
+		_strike(target)
+		return
+	var c := "swing%d" % randi_range(1, 2) if anim_set == "boss" else "atk1"
+	play_action(c, 0.4, float(clip_meta(c, "strike", STRIKE)) / STRIKE, 0.06, def.get("fx", Color(1, 0.8, 0.5)))
+	var tref: WeakRef = weakref(target)
+	get_tree().create_timer(STRIKE, false).timeout.connect(func():
+		var t: Actor = tref.get_ref()
+		if alive and can_act() and t and t.alive:
+			_strike(t))
+
+
+func _strike(target: Actor) -> void:
 	if ranged:
-		play_anim("Spellcast_Shoot", 0.1, 1.5, 0.4)
 		var to := target.global_position - global_position
 		Projectile.spawn(self, global_position, to, 1.0, {"speed": 16.0, "range": attack_range + 3.0,
 			"color": Color(1, 0.4, 0.1), "size": 0.18})
 	else:
-		play_anim("1H_Melee_Attack_Chop", 0.1, 1.4, 0.4)
-		if model and anim == null:
-			var tw := create_tween()
-			tw.tween_property(model, "position:z", 0.4, 0.1)
-			tw.tween_property(model, "position:z", 0.0, 0.15)
 		Combat.hit(self, target, 1.0, {"fx_color": def.get("fx", Color(1, 0.8, 0.5))})
 		Fx.slash(global_position, forward(), attack_range, 100.0, def.get("fx", Color(1, 0.8, 0.5)), randf() < 0.5, 0.7)
 
