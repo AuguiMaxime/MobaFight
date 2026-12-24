@@ -37,6 +37,20 @@ static func find_anim_player(root: Node) -> AnimationPlayer:
 	return ap
 
 
+## Ajoute une famille d'animations de combat (assets/anims/<famille>.res, voir tools/anim_recipes.gd).
+## Les clips se jouent ensuite sous le nom « famille/clip ».
+static func add_anim_set(ap: AnimationPlayer, family: String) -> bool:
+	if ap == null or family == "":
+		return false
+	if ap.has_animation_library(family):
+		return true
+	var path := "res://assets/anims/%s.res" % family
+	if not ResourceLoader.exists(path):
+		push_warning("Animations introuvables : " + path)
+		return false
+	return ap.add_animation_library(family, load(path)) == OK
+
+
 static func show_only_weapons(root: Node, keep: Array) -> void:
 	for n in root.find_children("*", "Node3D", true, false):
 		var nm := String(n.name)

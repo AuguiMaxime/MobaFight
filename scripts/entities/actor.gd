@@ -55,6 +55,12 @@ var knock_velocity := Vector3.ZERO
 var _airborne := false
 var heavy := false        # résiste au recul (boss, golem)
 var last_attacker: Actor  # pour créditer un écrasement contre un mur
+# Animations de combat (assets/anims, voir tools/anim_recipes.gd)
+var anim_set := ""        # famille : « warrior », « blade », « boss »...
+var upper: UpperBody      # finit un geste du haut du corps pendant la course
+var trail: WeaponTrail
+var _hard_hit := false    # dernier coup reçu : critique ou très gros
+var _action_anim := ""    # geste en cours, rendu à la garde quand il se termine
 const KNOCK_DECAY := 28.0
 const WALL_SLAM_SPEED := 6.5
 
@@ -83,6 +89,14 @@ func set_model(m: Node3D, scale_factor := 1.0) -> void:
 	m.scale = Vector3.ONE * scale_factor
 	add_child(m)
 	anim = ModelUtil.find_anim_player(m)
+	if anim_set != "":
+		if ModelUtil.add_anim_set(anim, anim_set):
+			upper = UpperBody.attach(m)
+			trail = WeaponTrail.attach(self, m)
+			idle_anim = clip("idle", idle_anim)
+			run_anim = clip("run", run_anim)
+		else:
+			anim_set = ""
 	play_anim(idle_anim)
 	_overlay = StandardMaterial3D.new()
 	_overlay.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -152,13 +166,73 @@ func play_anim(anim_name: String, blend := 0.15, speed := 1.0, lock := 0.0) -> v
 	anim.play(anim_name, blend, speed)
 
 
+## Nom complet d'un clip de la famille du personnage, ou fallback s'il n'existe pas.
+func clip(clip_name: String, fallback := "") -> String:
+	var full := anim_set + "/" + clip_name
+	return full if anim_set != "" and anim and anim.has_animation(full) else fallback
+
+
+func clip_meta(clip_name: String, key: String, default_value: Variant) -> Variant:
+	var full := clip(clip_name)
+	return anim.get_animation(full).get_meta(key, default_value) if full != "" else default_value
+
+
+## Joue un geste (attaque, sort, coup reçu...) avec sa traînée d'arme. Renvoie false si le clip manque.
+func play_action(clip_name: String, lock := 0.0, speed := 1.0, blend := 0.04, color := Color(1.0, 0.85, 0.6)) -> bool:
+	var full := clip(clip_name)
+	if full == "":
+		return false
+	if upper:
+		upper.stop()
+	if trail:
+		trail.stop()
+	current_anim = ""
+	play_anim(full, blend, speed, lock)
+	anim.seek(0.0)
+	_action_anim = full
+	if trail:
+		trail.watch(anim.get_animation(full), speed, color)
+	return true
+
+
+## Le corps part courir, le haut du corps termine le geste commencé.
+func carry_action() -> void:
+	if upper and anim and _action_anim != "" and current_anim == _action_anim and anim.is_playing():
+		var a := anim.get_animation(_action_anim)
+		upper.play(a, anim.current_animation_position, anim.get_playing_speed(), float(a.get_meta("lock", a.length * 0.6)))
+
+
+## Réaction à un coup selon sa provenance (devant, derrière, gauche, droite).
+func hit_clip(source: Actor) -> String:
+	if source == null or not is_instance_valid(source):
+		return "hit_f"
+	var to := (source.global_position - global_position).rotated(Vector3.UP, -rotation.y)
+	if absf(to.x) > absf(to.z) * 1.2:
+		return "hit_l" if to.x > 0.0 else "hit_r"
+	return "hit_f" if to.z >= 0.0 else "hit_b"
+
+
 func update_locomotion_anim(moving: bool) -> void:
 	if action_lock > 0.0 or not alive:
 		return
-	if stun_time > 0.0:
-		play_anim("Hit_B" if anim and anim.has_animation("Hit_B") else idle_anim)
+	if _airborne and anim_set != "":
 		return
-	play_anim(run_anim if moving else idle_anim)
+	if stun_time > 0.0:
+		if anim_set != "":
+			if stun_time > 0.15 or current_anim != _action_anim:
+				play_anim(clip("stun", idle_anim), 0.12)
+		else:
+			play_anim("Hit_B" if anim and anim.has_animation("Hit_B") else idle_anim)
+		return
+	if not moving and _action_anim != "" and current_anim == _action_anim and anim.is_playing():
+		return   # immobile : le geste va jusqu'au retour en garde
+	if moving and current_anim == _action_anim:
+		carry_action()
+	var spd := 1.0
+	if moving and anim_set != "":
+		var v := Vector2(velocity.x, velocity.z).length() / maxf(model_scale, 0.5)
+		spd = clampf(v / 5.0, 0.8, 1.6) if run_anim.ends_with("/run") else clampf(v / 2.6, 0.8, 1.8)
+	play_anim(run_anim if moving else idle_anim, 0.12 if moving else 0.18, spd)
 
 
 func face_dir(dir: Vector3) -> void:
@@ -215,6 +289,7 @@ func take_damage(amount: float, source: Actor, is_crit := false) -> float:
 		last_attacker = source
 	var dmg := amount * 100.0 / (100.0 + maxf(armor, 0.0))
 	hp -= dmg
+	_hard_hit = is_crit or dmg > max_hp * 0.35
 	_flash_time = 0.12
 	var col := Color(1, 0.95, 0.85) if team == Combat.TEAM_ENEMY else Color(1, 0.3, 0.25)
 	if is_crit:
@@ -258,10 +333,14 @@ func knockup(height := 1.3, duration := 0.55) -> void:
 	if _airborne:
 		return
 	_airborne = true
+	play_action("air", 0.0, 1.0, 0.05)
 	var tw := create_tween()
 	tw.tween_property(model, "position:y", height, duration * 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_property(model, "position:y", 0.0, duration * 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.tween_callback(func(): _airborne = false)
+	tw.tween_callback(func():
+		_airborne = false
+		if alive:
+			play_action("getup", 0.3, 1.5, 0.03))
 
 
 ## Arc de saut du modèle (le déplacement horizontal est fait par start_dash).
@@ -346,10 +425,26 @@ func die(_killer: Actor) -> void:
 	remove_from_group(Combat.group_of(team))
 	_update_hp_bar()
 	action_lock = 0.0
-	if anim and anim.has_animation("Death_A"):
+	if trail:
+		trail.stop()
+	if upper:
+		upper.stop()
+	if anim_set != "":
+		_play_death(_killer)
+	elif anim and anim.has_animation("Death_A"):
 		current_anim = ""
 		play_anim("Death_A", 0.1)
 	died.emit(self)
+
+
+## Trois chutes : projeté sur le dos, à genoux puis face contre terre, ou vrillé par un gros coup.
+func _play_death(killer: Actor) -> void:
+	var c := "death1"
+	if killer and is_instance_valid(killer) and not is_boss:
+		c = ["death3", "death1"].pick_random() if _hard_hit else ["death1", "death2"].pick_random()
+		if c != "death2":
+			face_dir(killer.global_position - global_position)   # tombe à la renverse, à l'opposé du coup
+	play_action(c, 0.0, 1.0, 0.05)
 
 
 # ------------------------------------------------------------------ Mouvement

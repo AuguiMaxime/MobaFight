@@ -258,10 +258,14 @@ func _select(cid: String) -> void:
 		hero_anim = ModelUtil.find_anim_player(hero)
 		if hero_anim:
 			var idle: String = w.get("idle", "Idle")
-			for a in ["Cheer", "Spellcast_Raise", "Idle"]:
-				if hero_anim.has_animation(a):
-					hero_anim.play(a, 0.1)
-					break
+			if ModelUtil.add_anim_set(hero_anim, cid):
+				idle = cid + "/idle"
+				hero_anim.play(cid + "/ready", 0.1)
+			else:
+				for a in ["Cheer", "Spellcast_Raise", "Idle"]:
+					if hero_anim.has_animation(a):
+						hero_anim.play(a, 0.1)
+						break
 			if hero_anim.has_animation(idle):
 				hero_anim.queue(idle)
 		hero.scale = Vector3.ONE * 0.6

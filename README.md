@@ -63,13 +63,26 @@ Ajouter une arme, un sort, une classe, un ennemi ou un talent = ajouter une entr
 godot --headless --path . res://tests/smoke_test.tscn   # les 6 classes : ville, donjon, sorts, boss, loot, panneaux
 godot --headless --path . res://tests/touch_test.tscn   # joystick, tap, glisser-viser, annulation
 godot --headless --path . res://tests/combat_test.tscn  # dash à charges, invincibilité, annulations, titube, écrasement
+godot --headless --path . res://tests/anim_test.tscn    # animations : clips présents, impact en moins de 0,15 s, annulations, réactions
 godot --headless --path . res://tests/world_test.tscn   # monde ouvert : 12 zones, camps, coffres, donjons, mort, avant-postes, téléporteurs, récolte, boss du monde, événements, failles, monture
 ```
+
+## Animations de combat
+
+Les animations du jeu sont fabriquées sur mesure pour les squelettes KayKit : une famille par classe (`warrior`, `paladin`, `mage`, `archer`, `hunter`, `warlock`), par type d'ennemi (`blade`, `rogue`, `axe`, `staff`) et par style de boss (`boss`, `boss_swift`, `boss_witch`).
+
+1. Les poses clés sont écrites dans `tools/anim_recipes.gd` (format expliqué en tête de `tools/bake_anims.gd`).
+2. `godot --headless --path . -s res://tools/bake_anims.gd` fabrique `assets/anims/*.res`. À relancer après chaque changement de pose.
+3. `tests/anim_sheet.tscn` dessine une planche de contrôle, `tests/anim_demo.tscn` filme un combat (commandes en tête des scripts).
+
+Dans le code : `play_action("atk1")` joue un clip de la famille du personnage. Le repère `strike` du clip donne l'instant de l'impact, `trail` la traînée de l'arme et `lock` la durée d'engagement. Un ennemi choisit sa famille d'après son arme, ou avec la clé `anims` dans `GameData.ENEMIES`.
 
 ## Crédits
 
 Modèles 3D : packs **KayKit** par Kay Lousberg ([kaylousberg.com](https://kaylousberg.com)), licence **CC0** :
 Adventurers 1.0, Skeletons 1.0, Dungeon Remastered 1.0, Halloween Bits 1.0, Medieval Hexagon 1.0 (bâtiments, arbres, montagnes, camps). Les fichiers de licence sont dans `assets/kaykit/*/LICENSE.txt`.
+
+Animations de combat : créées pour le jeu (`tools/anim_recipes.gd`). Seul le mouvement des jambes en marche et en course vient des packs KayKit (CC0).
 
 Polices : **Cinzel** (Natanael Gama) et **Alegreya Sans** (Huerta Tipográfica), licence **SIL Open Font License** (fichiers OFL dans `assets/fonts/`).
 
